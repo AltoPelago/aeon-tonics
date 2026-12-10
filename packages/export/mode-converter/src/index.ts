@@ -1,4 +1,4 @@
-import { formatPath, resolveEventSubpath, type AssignmentEvent, type AttributeEntry } from '../../../../../aeon/implementations/typescript/packages/aes/dist/index.js';
+import { createHeaderRootPath, extendPath, formatPath, isHeaderPath, resolveEventSubpath, type AssignmentEvent, type AttributeEntry } from '../../../../../aeon/implementations/typescript/packages/aes/dist/index.js';
 import { formatReferenceTargetPath } from '../../../../../aeon/implementations/typescript/packages/aes/dist/reference-target.js';
 import { compile } from '../../../../../aeon/implementations/typescript/packages/core/dist/index.js';
 import {
@@ -13,6 +13,7 @@ import {
   type Value,
 } from '../../../../../aeon/implementations/typescript/packages/parser/dist/index.js';
 import { minimize } from '../../minizer/dist/index.js';
+import { topLevelHeaderField } from '../../minizer/dist/header-events.js';
 
 export type AeonModeConversionTarget = 'strict' | 'transport' | 'custom';
 
@@ -73,10 +74,14 @@ function convertEvents(
   preserve: ReadonlySet<string>,
 ): readonly AssignmentEvent[] {
   const inference = createInferenceContext(events);
-  const converted = events
-    .filter((event) => !isModeHeaderEvent(event))
-    .map((event) => convertEvent(event, target, preserve, inference));
-  return [createModeHeaderEvent(target, events[0]), ...converted];
+  const mode = events.find((event) => topLevelHeaderField(event) === 'mode');
+  const modeHeader = createModeHeaderEvent(target, mode, events[0]);
+  const converted = events.map((event) => {
+    if (event === mode) return modeHeader;
+    if (isHeaderPath(event.path)) return event;
+    return convertEvent(event, target, preserve, inference);
+  });
+  return mode ? converted : [modeHeader, ...converted];
 }
 
 function convertEvent(
@@ -409,6 +414,7 @@ function createInferenceContext(events: readonly AssignmentEvent[]): InferenceCo
 
 function assertNoCustomDatatypes(events: readonly AssignmentEvent[]): void {
   for (const event of events) {
+    if (isHeaderPath(event.path)) continue;
     assertStringDatatypeIsReserved(event.datatype);
     assertValueHasNoCustomDatatypes(event.value);
     assertAnnotationMapHasNoCustomDatatypes(event.annotations);
@@ -564,19 +570,18 @@ function createTypedValue(datatype: string, value: Value): Value {
   };
 }
 
-function isModeHeaderEvent(event: AssignmentEvent): boolean {
-  const segment = event.path.segments[1];
-  return event.sourcePlane !== 'body' && event.path.segments.length === 2 &&
-    segment?.type === 'member' && segment.key === 'aeon:mode';
-}
-
-function createModeHeaderEvent(target: AeonModeConversionTarget, source: AssignmentEvent | undefined): AssignmentEvent {
-  const span = source?.span ?? {
+function createModeHeaderEvent(
+  target: AeonModeConversionTarget,
+  mode: AssignmentEvent | undefined,
+  firstEvent: AssignmentEvent | undefined,
+): AssignmentEvent {
+  const span = mode?.span ?? firstEvent?.span ?? {
     start: { line: 1, column: 1, offset: 0 },
     end: { line: 1, column: 1, offset: 0 },
   };
   return {
-    path: { segments: [{ type: 'root' }, { type: 'member', key: 'aeon:mode' }] },
+    ...mode,
+    path: extendPath(createHeaderRootPath(), 'mode'),
     key: 'mode',
     sourcePlane: 'header',
     span,

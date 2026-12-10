@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compile } from '../../../../../aeon/implementations/typescript/packages/core/dist/index.js';
-import { formatPath, projectPortableEvents } from '../../../../../aeon/implementations/typescript/packages/aes/dist/index.js';
+import { adaptTypeScriptAssignmentEventsToPortableAes, formatPath, projectPortableEvents } from '../../../../../aeon/implementations/typescript/packages/aes/dist/index.js';
 import { minimize } from './index.js';
 
 test('minimize deduplicates detached attributes with equivalent number values', () => {
@@ -139,7 +139,7 @@ test('minimize renders reference attribute paths with explicit attribute-space s
   assert.equal(roundTrip.errors.length, 0);
 });
 
-test('minimize renders lowered aeon shortcut headers without datatypes', () => {
+test('minimize preserves typed structured header fields and their portable wire paths', () => {
   const source = [
     'aeon:header = {',
     '  mode:string = "strict"',
@@ -155,20 +155,15 @@ test('minimize renders lowered aeon shortcut headers without datatypes', () => {
   const result = minimize(compiled.events);
   assert.equal(
     result.text,
-    [
-      'aeon:mode="strict"',
-      'aeon:encoding="utf-8"',
-      'aeon:profile="aeon.gp.profile.v1"',
-      'aeon:version="1"',
-    ].join('\n'),
+    'aeon:header={mode:string="strict",encoding:string="utf-8",profile:string="aeon.gp.profile.v1",version:string="1"}',
   );
 
   const roundTrip = compile(result.text);
   assert.equal(roundTrip.errors.length, 0);
-  assert.deepEqual(
-    roundTrip.events.map((event) => ({ path: formatPath(event.path), type: event.value.type })),
-    compiled.events.map((event) => ({ path: formatPath(event.path), type: event.value.type })),
-  );
+  const portable = (events: typeof compiled.events) =>
+    adaptTypeScriptAssignmentEventsToPortableAes(events, { includeHeaders: true }).events;
+  assert.deepEqual(portable(roundTrip.events), portable(compiled.events));
+  assert.ok(portable(roundTrip.events).some((event) => event.header === '$.["aeon:profile"]'));
 });
 
 test('minimize can add a trailing newline when requested', () => {

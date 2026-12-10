@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { compile } from '../../../../../aeon/implementations/typescript/packages/core/dist/index.js';
 import {
   type AeonEditBatchOperation,
   applyAeonEditBatch,
@@ -72,6 +73,21 @@ test('sets values from AEON snippets and exports edited AEON', () => {
   assert.equal(result.ok, true);
   assert.equal(result.changed, true);
   assert.match(result.output?.text ?? '', /count:number=2/);
+});
+
+test('setting a body value preserves mode and profile after recompiling', () => {
+  const source = 'aeon:mode = "strict"\naeon:profile = "demo"\ntitle:string = "Before"';
+  const result = setAeonEditValue(source, '$.title', '"After"');
+  assert.equal(result.ok, true);
+  assert.equal(result.changed, true);
+  assert.ok(result.output?.text);
+  const replay = compile(result.output.text);
+  assert.deepEqual(replay.errors, []);
+  const stringValue = (value: (typeof replay.events)[number]['value'] | undefined) =>
+    value?.type === 'StringLiteral' ? value.value : undefined;
+  assert.equal(stringValue(replay.header?.fields.get('mode')), 'strict');
+  assert.equal(stringValue(replay.header?.fields.get('profile')), 'demo');
+  assert.equal(stringValue(replay.events.find((event) => event.sourcePlane === 'body' && event.key === 'title')?.value), 'After');
 });
 
 test('sets new values without losing portable parent translation', () => {
@@ -314,15 +330,18 @@ test('exports AES events', () => {
 });
 
 test('exports complete portable Telex with headers opt-in', () => {
-  const body = exportAeonEditTelex(source);
-  const document = exportAeonEditTelex(source, true);
+  const withProfile = 'aeon:mode="strict"\naeon:profile="demo"\n"aeon:profile":string="body"';
+  const body = exportAeonEditTelex(withProfile);
+  const document = exportAeonEditTelex(withProfile, true);
 
   assert.equal(body.output?.format, 'telex');
   assert.match(body.output?.text ?? '', /^telex\.aes=1$/m);
-  assert.match(body.output?.text ?? '', /path=\$\.app/m);
+  assert.match(body.output?.text ?? '', /^path=\$\.\["aeon:profile"\]$/m);
   assert.doesNotMatch(body.output?.text ?? '', /^header=/m);
   assert.match(document.output?.text ?? '', /^projection=aeon\.document\.v1$/m);
   assert.match(document.output?.text ?? '', /^header=\$\.\["aeon:mode"\]$/m);
+  assert.match(document.output?.text ?? '', /^header=\$\.\["aeon:profile"\]$/m);
+  assert.match(document.output?.text ?? '', /^path=\$\.\["aeon:profile"\]$/m);
 });
 
 test('inspects a path with value and metadata summary', () => {

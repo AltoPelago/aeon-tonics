@@ -7,6 +7,7 @@ import {
   type TypeAnnotation,
   type Value,
 } from '../../../../../aeon/implementations/typescript/packages/parser/dist/index.js';
+import { documentBindings, type TopLevelBinding } from '../../minizer/dist/header-events.js';
 
 interface NodeHead {
   readonly structuralId?: string | null | undefined;
@@ -23,11 +24,6 @@ export interface PrettifyResult {
   readonly text: string;
 }
 
-interface RootMemberSegment {
-  readonly type: 'member';
-  readonly key: string;
-}
-
 interface RenderContext {
   readonly indent: string;
 }
@@ -37,10 +33,11 @@ export function prettify(
   options: PrettifyOptions = {},
 ): PrettifyResult {
   const context = { indent: options.indent ?? '  ' };
-  const topLevel = aes.filter(isTopLevelBinding);
-  const text = topLevel
-    .map((event) => renderTopLevelBinding(event, context))
-    .join('\n');
+  const { header, body, structuredHeader } = documentBindings(aes);
+  const headerLines = structuredHeader
+    ? ['aeon:header = {', ...header.map((binding) => `${context.indent}${renderDocumentBinding(binding, context, 1)}`), '}']
+    : header.map(({ event, key }) => `aeon:${key} = ${renderValue(event.value, context, 0)}`);
+  const text = [...headerLines, ...body.map((binding) => renderDocumentBinding(binding, context, 0))].join('\n');
 
   return {
     text: options.trailingNewline && text.length > 0 ? `${text}\n` : text,
@@ -56,26 +53,15 @@ export function prettifyAeon(source: string, options: PrettifyOptions = {}): Pre
   return prettify(compiled.events, options);
 }
 
-function isTopLevelBinding(event: AssignmentEvent): boolean {
-  const segments = event.path.segments;
-  const head = segments[0];
-  const tail = segments[1];
-  return segments.length === 2 && head?.type === 'root' && tail?.type === 'member';
-}
-
-function renderTopLevelBinding(event: AssignmentEvent, context: RenderContext): string {
-  const segment = event.path.segments[1] as RootMemberSegment;
-  if (event.value.type === 'NodeLiteral') return renderNode(event.value, context, 0, segment.key, {
+function renderDocumentBinding({ event, key }: TopLevelBinding, context: RenderContext, depth: number): string {
+  if (event.value.type === 'NodeLiteral') return renderNode(event.value, context, depth, key, {
     structuralId: event.structuralId,
     datatype: renderEventDatatype(event.datatype),
     annotations: event.annotations,
   });
-  const aeonShortcutHeader = event.sourcePlane === undefined
-    ? segment.key.startsWith('aeon:') : event.sourcePlane === 'header';
-  const structuralId = aeonShortcutHeader ? '' : renderStructuralIdentity(event.structuralId);
-  const datatype = aeonShortcutHeader ? '' : renderEventDatatype(event.datatype);
-  const key = aeonShortcutHeader ? segment.key : formatBindingKey(segment.key, datatype);
-  return `${key}${structuralId}${renderAnnotations(event.annotations, context, 0)}${datatype} = ${renderValue(event.value, context, 0)}`;
+  const structuralId = renderStructuralIdentity(event.structuralId);
+  const datatype = renderEventDatatype(event.datatype);
+  return `${formatBindingKey(key, datatype)}${structuralId}${renderAnnotations(event.annotations, context, depth)}${datatype} = ${renderValue(event.value, context, depth)}`;
 }
 
 function renderValue(value: Value, context: RenderContext, depth: number): string {

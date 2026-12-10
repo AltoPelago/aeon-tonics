@@ -76,6 +76,21 @@ test('compactAeon can strip all comments', () => {
   assert.equal(result.text, 'a=1');
 });
 
+test('compactAeon keeps structured header metadata and comments on their own paths', () => {
+  const source = 'aeon:header={profile:string= /? header ?/ "metadata"}\n"aeon:profile":string= /? body ?/ "value"';
+  const before = compile(source);
+  const after = compile(compactAeon(source).text);
+  assert.deepEqual(before.errors, []);
+  assert.deepEqual(after.errors, []);
+  const layout = (annotations: typeof before.annotations) =>
+    annotations?.map(({raw, target, placement}) => [raw, target, placement]);
+  assert.deepEqual(layout(after.annotations), layout(before.annotations));
+  assert.deepEqual(after.events.map(({key, datatype, sourcePlane}) => [key, datatype, sourcePlane]), [
+    ['profile', 'string', 'header'],
+    ['aeon:profile', 'string', 'body'],
+  ]);
+});
+
 test('compactAeon compacts intrinsic nodes without adding binding wrappers', () => {
   const source = '<root @{ <badge> } ( "first", <tail> )>\nobject = { <child> }';
   const result = compactAeon(source);

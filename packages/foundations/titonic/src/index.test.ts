@@ -138,7 +138,7 @@ test('titonic supports object and list CRUD with strict-friendly inferred dataty
   const exportedPaths = exported.map((event) => `${formatPath(event.path)}:${event.datatype ?? ''}:${event.value.type}`);
 
   assert.deepEqual(exportedPaths, [
-    '$.["aeon:mode"]::StringLiteral',
+    '$.<"aeon">.mode::StringLiteral',
     '$.config:object:ObjectNode',
     '$.config.enabled:boolean:BooleanLiteral',
     '$.items:list:ListNode',

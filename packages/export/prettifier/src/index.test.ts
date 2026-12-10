@@ -64,17 +64,21 @@ pointer=~>items[1].value`;
   assert.equal(prettifyAeon(result.text).text, result.text);
 });
 
-test('prettify keeps quoted aeon-prefixed body keys distinct from header reference targets', () => {
-  const source = 'aeon:header={x={leaf=1}}\n"aeon:x"=2\ncopy=~>["aeon:x"].leaf';
+test('prettify keeps quoted body reference targets distinct from same-named header fields', () => {
+  const source = 'aeon:header={x:object={leaf=1}}\n"aeon:x"={leaf=2}\ncopy=~["aeon:x"].leaf\npointer=~>["aeon:x"].leaf';
   const before = compile(source);
   assert.deepEqual(before.errors, []);
   const result = prettifyAeon(source);
-  assert.match(result.text, /^"aeon:x" = 2$/m);
+  assert.match(result.text, /^"aeon:x" = \{$/m);
   const after = compile(result.text);
   assert.deepEqual(after.errors, []);
-  assert.deepEqual(after.events.find((event) => event.key === 'copy')?.value.type,
-    'PointerReference');
+  assert.equal(after.events.find((event) => event.key === 'copy')?.value.type, 'CloneReference');
+  assert.equal(after.events.find((event) => event.key === 'pointer')?.value.type, 'PointerReference');
   assert.deepEqual(projectPortableEvents(after.events), projectPortableEvents(before.events));
+  for (const sigil of ['~', '~>']) {
+    const missingBodyDescendant = `aeon:header={x={leaf=1}}\n"aeon:x"={}\nref=${sigil}["aeon:x"].leaf`;
+    assert.deepEqual(compile(missingBodyDescendant).errors.map(({ code }) => code), ['MISSING_REFERENCE_TARGET']);
+  }
 });
 
 test('prettify preserves intrinsic nodes, child order and identities', () => {
@@ -133,7 +137,7 @@ test('prettify expands minimized aeon without reordering top-level bindings', ()
   assert.deepEqual(bindings(roundTrip.events), bindings(compile(source).events));
 });
 
-test('prettify renders lowered aeon shortcut headers without datatypes', () => {
+test('prettify renders typed header fields within the structured preamble', () => {
   const compiled = compile([
     'aeon:header = {',
     '  mode:string = "strict"',
@@ -144,7 +148,7 @@ test('prettify renders lowered aeon shortcut headers without datatypes', () => {
 
   const result = prettify(compiled.events, { trailingNewline: true });
 
-  assert.equal(result.text, 'aeon:mode = "strict"\naeon:encoding = "utf-8"\n');
+  assert.equal(result.text, 'aeon:header = {\n  mode:string = "strict"\n  encoding:string = "utf-8"\n}\n');
   assert.equal(compile(result.text).errors.length, 0);
 });
 

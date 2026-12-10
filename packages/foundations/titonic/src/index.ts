@@ -1,6 +1,7 @@
-import type {
-  AssignmentEvent,
-  AttributeEntry,
+import {
+  isHeaderPath,
+  type AssignmentEvent,
+  type AttributeEntry,
 } from '../../../../../aeon/implementations/typescript/packages/aes/dist/index.js';
 import { compile } from '../../../../../aeon/implementations/typescript/packages/core/dist/index.js';
 import type {
@@ -19,6 +20,7 @@ import {
   type SansaSelector,
 } from '@altopelago/sansa';
 import { minimize } from '../../../export/minizer/dist/index.js';
+import { topLevelHeaderField, topLevelMemberKey } from '../../../export/minizer/dist/header-events.js';
 
 export interface TitonicCreateOptions {
   readonly requireStrictMode?: boolean;
@@ -449,11 +451,11 @@ export function createTitonicFromAes(
   aes: readonly AssignmentEvent[],
   options: TitonicCreateOptions = {},
 ): TitonicObject {
-  const topLevel = aes.filter(isTopLevelEvent);
-  const headerEvents = aes.filter(isHeaderEvent);
+  const inferLegacyHeader = !aes.some((event) => isHeaderPath(event.path));
+  const headerEvents = aes.filter((event) => isHeaderEvent(event, inferLegacyHeader));
   const strictMode = headerEvents.some(
     (event) =>
-      isTopLevelEvent(event) && event.key === 'aeon:mode' &&
+      topLevelHeaderField(event, inferLegacyHeader) === 'mode' &&
       event.value.type === 'StringLiteral' &&
       event.value.value === 'strict',
   );
@@ -467,8 +469,8 @@ export function createTitonicFromAes(
     properties: new Map(),
   };
 
-  for (const event of topLevel) {
-    if (isHeaderEvent(event)) {
+  for (const event of aes) {
+    if (topLevelMemberKey(event) === undefined || isHeaderEvent(event, inferLegacyHeader)) {
       continue;
     }
     const node = nodeFromAssignmentEvent(event);
@@ -2742,14 +2744,9 @@ function formatDatatypeAnnotation(datatype: TypeAnnotation): string {
   return `${datatype.name}${generics}${clarifiers}`;
 }
 
-function isTopLevelEvent(event: AssignmentEvent): boolean {
-  const head = event.path.segments[0];
-  return head?.type === 'root' && event.path.segments.length === 2;
-}
-
-function isHeaderEvent(event: AssignmentEvent): boolean {
-  if (event.sourcePlane !== undefined) return event.sourcePlane === 'header';
-  return isTopLevelEvent(event) && event.value.type !== 'NodeLiteral' && event.key.startsWith('aeon:');
+function isHeaderEvent(event: AssignmentEvent, inferLegacyHeader: boolean): boolean {
+  return isHeaderPath(event.path) || event.sourcePlane === 'header'
+    || topLevelHeaderField(event, inferLegacyHeader) !== undefined;
 }
 
 function zeroSpan() {

@@ -1,8 +1,7 @@
-import { buildAnnotations, type AssignmentEvent, type AttributeEntry } from '../../../../../aeon/implementations/typescript/packages/aes/dist/index.js';
+import { buildAnnotations, isHeaderPath, type AssignmentEvent, type AttributeEntry } from '../../../../../aeon/implementations/typescript/packages/aes/dist/index.js';
 import { formatDatatypeAnnotation } from '../../../../../aeon/implementations/typescript/packages/aes/dist/datatype.js';
 import { formatReferenceTargetPath } from '../../../../../aeon/implementations/typescript/packages/aes/dist/reference-target.js';
 import { compile } from '../../../../../aeon/implementations/typescript/packages/core/dist/index.js';
-import { tokenize, TokenType } from '../../../../../aeon/implementations/typescript/packages/lexer/dist/index.js';
 import type { Value } from '../../../../../aeon/implementations/typescript/packages/parser/dist/index.js';
 import { minimize, type MinimizeOptions, type MinimizeResult } from '../../../export/minizer/dist/index.js';
 
@@ -104,7 +103,7 @@ export class StarterTonicDocument {
       ...(options.datatype !== undefined ? { datatype: options.datatype } : {}),
       ...(options.annotations !== undefined ? { annotations: options.annotations } : {}),
     });
-    const source = renderDocument(this.#headerEvents, [...next.values()]).text;
+    const source = minimize([...this.#headerEvents, ...next.values()]).text;
     const result = compile(source, { datatypePolicy: 'allow_custom' });
     if (result.errors.length > 0) {
       throw new Error(
@@ -159,41 +158,7 @@ export function exportStarterTonicAeon(
   document: StarterTonicDocument,
   options: MinimizeOptions = {},
 ): MinimizeResult {
-  const { header, body } = partitionEvents(document.exportAes());
-  return renderDocument(header, body, options);
-}
-
-function renderDocument(
-  header: readonly AssignmentEvent[],
-  body: readonly AssignmentEvent[],
-  options: MinimizeOptions = {},
-): MinimizeResult {
-  const fields = header.filter((event) => event.path.segments.length === 2);
-  if (fields.every(canRenderShorthandHeader)) {
-    return minimize([...fields, ...body], options);
-  }
-
-  const bindings = fields.map((event): AssignmentEvent => {
-    const key = event.key.replace(/^aeon:/u, '');
-    return { ...event, key, sourcePlane: 'body', path: { segments: [{ type: 'root' }, { type: 'member', key }] } };
-  });
-  const headerText = `aeon:header={${minimize(bindings).text}}`;
-  const bodyText = minimize(body).text;
-  const text = bodyText ? `${headerText}\n${bodyText}` : headerText;
-  return { text: options.trailingNewline ? `${text}\n` : text };
-}
-
-function canRenderShorthandHeader(event: AssignmentEvent): boolean {
-  const prefix = 'aeon:';
-  if (!event.key.startsWith(prefix) || event.structuralId || event.datatype || event.annotations?.size) {
-    return false;
-  }
-  const field = event.key.slice(prefix.length);
-  // Core reads these spellings as the structured header wrapper and a typed body binding.
-  if (field === 'header' || field === 'envelope') return false;
-
-  const [token] = tokenize(field).tokens;
-  return token?.type === TokenType.Identifier && token.value === field;
+  return minimize(document.exportAes(), options);
 }
 
 function toBindingView(event: AssignmentEvent): StarterTonicBinding {
@@ -229,13 +194,18 @@ function groupBindings(events: readonly AssignmentEvent[], targetKey?: string): 
 function partitionEvents(events: readonly AssignmentEvent[]): { header: AssignmentEvent[]; body: AssignmentEvent[] } {
   const header: AssignmentEvent[] = [];
   const body: AssignmentEvent[] = [];
+  const inferLegacyHeader = !events.some((event) => isHeaderPath(event.path));
   let rootKey: string | undefined;
   let rootPlane: 'header' | 'body' = 'body';
   for (const event of events) {
+    if (isHeaderPath(event.path)) {
+      header.push(event);
+      continue;
+    }
     const member = event.path.segments[1];
     const key = member?.type === 'member' ? member.key : undefined;
     const topLevel = event.path.segments.length === 2;
-    const inferredPlane = key?.startsWith('aeon:') && (!topLevel || event.value.type !== 'NodeLiteral')
+    const inferredPlane = inferLegacyHeader && key?.startsWith('aeon:') && (!topLevel || event.value.type !== 'NodeLiteral')
       ? 'header' : 'body';
     const plane: 'header' | 'body' = event.sourcePlane ?? (!topLevel && key === rootKey ? rootPlane : inferredPlane);
     if (topLevel) {
@@ -243,7 +213,6 @@ function partitionEvents(events: readonly AssignmentEvent[]): { header: Assignme
       rootPlane = plane;
     }
     if (plane === 'header') {
-      // Prefix-based grouping retains the original plane metadata.
       header.push(event);
     } else {
       body.push(withPlane(event, 'body'));

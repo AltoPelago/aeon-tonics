@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { compile } from '../../../../../aeon/implementations/typescript/packages/core/dist/index.js';
 import {
   applyAeonPatch,
   discoverAeonApplyTargets,
@@ -36,6 +37,21 @@ test('applyAeonPatch dry-runs an aes-diff patch against matching AEON source', (
   assert.equal(result.changed, true);
   assert.equal(result.diagnostics.length, 0);
   assert.match(result.output ?? '', /status:string="ready"/);
+});
+
+test('applyAeonPatch renders distinct native header and quoted body operations', () => {
+  const original = 'aeon:header={mode:string="strict",profile:string="old"}\n"aeon:profile":string="body"';
+  const updated = 'aeon:header={mode:string="strict",profile:string="new"}\n"aeon:profile":string="updated"';
+  const patch = createAesPatch(diffAeon(original, updated));
+  assert.deepEqual(patch.operations.map(({ path }) => path), ['$.<"aeon">.profile', '$.["aeon:profile"]']);
+
+  const result = applyAeonPatch(original, patch);
+  assert.equal(result.applicable, true);
+  assert.equal(result.changed, true);
+  assert.deepEqual(result.diagnostics, []);
+  assert.ok(result.output);
+  assert.deepEqual(compile(result.output).errors, []);
+  assert.deepEqual(diffAeon(updated, result.output).changes, []);
 });
 
 test('applyAeonPatch rejects stale targets conservatively', () => {

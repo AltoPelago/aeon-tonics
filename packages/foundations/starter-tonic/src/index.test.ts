@@ -210,6 +210,16 @@ test('starter tonic plain-value writes preserve intrinsic attribute entries', ()
   assert.deepEqual(projectPortableEvents(exportStarterTonicAes(doc)), projectPortableEvents(result.events));
 });
 
+test('starter tonic uses native paths to separate unlabelled header and body keys', () => {
+  const compiled = compile('aeon:profile="metadata"\n"aeon:profile"="body"');
+  assert.deepEqual(compiled.errors, []);
+  const unlabelled = compiled.events.map(({ sourcePlane: _plane, ...event }) => event);
+  const doc = createStarterTonicFromAes(unlabelled);
+  assert.equal(doc.snapshot()['aeon:profile'], 'body');
+  doc.set('aeon:profile', 'edited');
+  assert.equal(exportStarterTonicAeon(doc).text, 'aeon:profile="metadata"\n"aeon:profile"="edited"');
+});
+
 test('starter tonic retains untouched events and source spans during an unrelated write', () => {
   const source = 'aeon:mode = "transport"\n\nfolder = { notes = ["λ", "é"] }\n<panel("guide")>';
   const doc = createStarterTonicFromAeon(source);
@@ -230,17 +240,17 @@ test('starter tonic retains structured header metadata and validates its identit
   const source = String.raw`aeon:header={version\VER\:number=2,info={<card("header child")>}}
 <panel("body")>`;
   const doc = createStarterTonicFromAeon(source);
-  const version = exportStarterTonicAes(doc).find((event) => event.key === 'aeon:version');
+  const version = exportStarterTonicAes(doc).find((event) => event.sourcePlane === 'header' && event.key === 'version');
   assert.equal(version?.structuralId, 'VER');
   assert.equal(version.datatype, 'number');
 
   doc.set('published', true);
-  assert.equal(exportStarterTonicAes(doc).find((event) => event.key === 'aeon:version'), version);
+  assert.equal(exportStarterTonicAes(doc).find((event) => event.sourcePlane === 'header' && event.key === 'version'), version);
   const text = exportStarterTonicAeon(doc, {trailingNewline: true}).text;
   assert.ok(text.endsWith('\n'));
   const replay = compile(text);
   assert.deepEqual(replay.errors, []);
-  const replayedVersion = replay.events.find((event) => event.key === 'aeon:version');
+  const replayedVersion = replay.events.find((event) => event.sourcePlane === 'header' && event.key === 'version');
   assert.equal(replayedVersion?.structuralId, 'VER');
   assert.equal(replayedVersion.datatype, 'number');
 

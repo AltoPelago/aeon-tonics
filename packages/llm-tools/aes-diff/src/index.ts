@@ -11,6 +11,9 @@ import {
   type TelexRecord,
   type TelexValidationOptions,
 } from '../../../../../aeon/implementations/typescript/packages/core/dist/index.js';
+import { createHeaderRootPath, isHeaderPath } from '../../../../../aeon/implementations/typescript/packages/aes/dist/index.js';
+
+const headerMemberPrefix = `${formatPath(createHeaderRootPath())}.`;
 
 export type AesEvent = AssignmentEvent | TelexRecord;
 
@@ -165,6 +168,7 @@ interface NormalizedEvent<TEvent extends AesEvent> {
   readonly path: string;
   readonly event: TEvent;
   readonly semantic: NormalizedSemanticEvent;
+  readonly ambiguousHeaderPrefix: boolean;
 }
 
 interface NormalizedSemanticEvent {
@@ -304,7 +308,7 @@ export function diffAes<TEvent extends AesEvent>(
     }
 
     if (!resolvedOptions.includeHeaders && (
-      isUnlabelledHeaderPrefix(beforeEvent.event, path) || isUnlabelledHeaderPrefix(afterEvent.event, path)
+      beforeEvent.ambiguousHeaderPrefix || afterEvent.ambiguousHeaderPrefix
     )) {
       diagnostics.push({
         code: 'AMBIGUOUS_SOURCE_PLANE',
@@ -561,17 +565,18 @@ function topLevelPath(path: string): string {
     return path;
   }
 
-  const body = path.slice(2);
-  if (body.startsWith('["')) {
-    const end = findQuotedSegmentEnd(body);
-    return end === -1 ? path : `$.${body.slice(0, end + 1)}`;
+  const prefix = path.startsWith(headerMemberPrefix) ? headerMemberPrefix : '$.';
+  const field = path.slice(prefix.length);
+  if (field.startsWith('["')) {
+    const end = findQuotedSegmentEnd(field);
+    return end === -1 ? path : prefix + field.slice(0, end + 1);
   }
 
-  const dot = body.indexOf('.');
-  const bracket = body.indexOf('[');
+  const dot = field.indexOf('.');
+  const bracket = field.indexOf('[');
   const candidates = [dot, bracket].filter((index) => index >= 0);
-  const end = candidates.length === 0 ? body.length : Math.min(...candidates);
-  return `$.${body.slice(0, end)}`;
+  const end = candidates.length === 0 ? field.length : Math.min(...candidates);
+  return prefix + field.slice(0, end);
 }
 
 function findQuotedSegmentEnd(value: string): number {
@@ -643,8 +648,8 @@ function hasAeonPrefix(event: AssignmentEvent): boolean {
   return member?.type === 'member' && member.key.startsWith('aeon:');
 }
 
-function isUnlabelledHeaderPrefix(event: AesEvent, path: string): boolean {
-  return !isPortableRecord(event) && event.sourcePlane === undefined && isHeaderPath(path);
+function isUnlabelledHeaderPrefix(event: AesEvent): boolean {
+  return !isPortableRecord(event) && event.sourcePlane === undefined && hasAeonPrefix(event);
 }
 
 function indexEvents<TEvent extends AesEvent>(
@@ -655,11 +660,14 @@ function indexEvents<TEvent extends AesEvent>(
 ): IndexedEvents<TEvent> {
   const indexed = new Map<string, NormalizedEvent<TEvent>>();
   const diagnostics: AesDiffDiagnostic[] = [];
+  const inferLegacyHeader = !events.some((event) => !isPortableRecord(event) && isHeaderPath(event.path));
 
   for (const event of events) {
     const path = aesEventPath(event);
-    if (!options.includeHeaders && isHeaderEvent(event, path)
-      && !(isUnlabelledHeaderPrefix(event, path) && matchingLegacyBodyPaths?.has(path))) {
+    const ambiguousHeaderPrefix = inferLegacyHeader && isUnlabelledHeaderPrefix(event);
+    const header = isHeaderEvent(event, ambiguousHeaderPrefix);
+    if (!options.includeHeaders && header
+      && !(ambiguousHeaderPrefix && matchingLegacyBodyPaths?.has(path))) {
       continue;
     }
     if (!matchesPathFilters(path, options.pathFilters)) {
@@ -680,7 +688,8 @@ function indexEvents<TEvent extends AesEvent>(
     indexed.set(path, {
       path,
       event,
-      semantic: normalizeEvent(path, event, options),
+      semantic: normalizeEvent(path, event, options, header),
+      ambiguousHeaderPrefix,
     });
   }
 
@@ -694,6 +703,7 @@ function normalizeEvent(
   path: string,
   event: AesEvent,
   options: Required<DiffAesOptions>,
+  header = isHeaderEvent(event, isUnlabelledHeaderPrefix(event)),
 ): NormalizedSemanticEvent {
   if (isPortableRecord(event)) {
     const knownFields = new Set([
@@ -717,7 +727,7 @@ function normalizeEvent(
     const normalized: NormalizedSemanticEvent = {
       path,
       key: path,
-      header: typeof event.header === 'string',
+      header,
       identity: event.identity ?? null,
       datatype: {
         datatype: event.datatype ?? null,
@@ -746,7 +756,7 @@ function normalizeEvent(
   const normalized: NormalizedSemanticEvent = {
     path,
     key: event.key,
-    header: isHeaderEvent(event, path),
+    header,
     identity: event.structuralId ?? null,
     datatype: event.datatype ?? null,
     value: normalizeUnknown(event.value, options),
@@ -897,13 +907,9 @@ function aesEventPath(event: AesEvent): string {
   return formatPath(event.path);
 }
 
-function isHeaderEvent(event: AesEvent, path: string): boolean {
+function isHeaderEvent(event: AesEvent, ambiguousHeaderPrefix: boolean): boolean {
   if (isPortableRecord(event)) return typeof event.header === 'string';
-  return event.sourcePlane === undefined ? isHeaderPath(path) : event.sourcePlane === 'header';
-}
-
-function isHeaderPath(path: string): boolean {
-  return path.startsWith('$.["aeon:');
+  return isHeaderPath(event.path) || event.sourcePlane === 'header' || ambiguousHeaderPrefix;
 }
 
 function matchesPathFilters(path: string, filters: readonly string[]): boolean {
