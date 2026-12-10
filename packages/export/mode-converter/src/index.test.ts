@@ -12,6 +12,30 @@ test('convertAeonMode preserves structural identities', () => {
   assert.equal(result.text, 'aeon:mode="strict"\nage\\A1\\:number=42\nitems:list=[\\B2\\:string="green"]');
 });
 
+test('convertAeonMode replaces only the mode header in either authored form', () => {
+  for (const header of [
+    'aeon:mode="strict"\naeon:profile="demo"',
+    'aeon:header={mode:string="strict",profile:string="demo"}',
+  ]) {
+    const source = `${header}\n"aeon:profile":string="body"\ntitle:string="Test"`;
+    const result = convertAeonMode(source, { target: 'transport' });
+    const before = compile(source);
+    const after = compile(result.text);
+    assert.deepEqual(after.errors, []);
+    const values = after.events.map(({ sourcePlane, key, value }) => [
+      sourcePlane, key, value.type === 'StringLiteral' ? value.value : value.type,
+    ]);
+    assert.deepEqual(values, [
+      ['header', 'mode', 'transport'],
+      ['header', 'profile', 'demo'],
+      ['body', 'aeon:profile', 'body'],
+      ['body', 'title', 'Test'],
+    ]);
+    assert.equal(after.events.find(({ key }) => key === 'profile')?.datatype,
+      before.events.find(({ key }) => key === 'profile')?.datatype);
+  }
+});
+
 test('convertAeonMode keeps intrinsic node metadata and direct targets in strict mode', () => {
   const source = String.raw`aeon:mode = "transport"
 <"aeon:mode">

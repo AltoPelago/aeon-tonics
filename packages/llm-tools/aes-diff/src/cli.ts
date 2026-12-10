@@ -9,11 +9,12 @@ import {
   encodePatchedTelex,
   formatAesDiffJson,
   formatAesDiffText,
+  parseAesPatchJson,
   parseAesTelex,
+  serializeAesPatch,
   summarizeAesDiff,
   type AesEvent,
   type AesDiffResult,
-  type AesPatch,
   type DiffAeonOptions,
 } from './index.js';
 import {
@@ -80,7 +81,7 @@ async function main(argv: readonly string[]): Promise<number> {
         : diffAeon(beforeText, afterText, parsed);
     const interoperableDiff: AesDiffResult<AesEvent> = diff;
     const output = parsed.patch
-      ? `${JSON.stringify(createAesPatch(interoperableDiff), null, 2)}\n`
+      ? serializeAesPatch(createAesPatch(interoperableDiff))
       : parsed.summary
       ? `${JSON.stringify(summarizeAesDiff(interoperableDiff), null, 2)}\n`
       : parsed.json
@@ -137,7 +138,7 @@ async function applyMain(argv: readonly string[]): Promise<number> {
       const base = parseAesTelex(baseText);
       const result = applyAesPatch(
         base.records,
-        parsePatchInput(patchText, patchFile),
+        parseAesPatchJson(patchText),
         parsed,
       );
       if (result.ok) {
@@ -150,7 +151,7 @@ async function applyMain(argv: readonly string[]): Promise<number> {
 
     const result = applyAesPatch(
       parseAesInput(baseText, baseFile),
-      parsePatchInput(patchText, patchFile),
+      parseAesPatchJson(patchText),
       parsed,
     );
 
@@ -294,19 +295,6 @@ function parseAesInput(text: string, file: string): readonly AssignmentEvent[] {
   throw new Error(
     `Expected ${file} to identify the legacy source contract as '${TYPESCRIPT_ASSIGNMENT_EVENTS_CONTRACT_V0}' and contain an events array`,
   );
-}
-
-function parsePatchInput<TEvent extends AesEvent>(text: string, file: string): AesPatch<TEvent> {
-  const parsed = JSON.parse(text) as unknown;
-  if (
-    parsed &&
-    typeof parsed === 'object' &&
-    (parsed as { readonly format?: unknown }).format === 'aes.patch' &&
-    Array.isArray((parsed as { readonly operations?: unknown }).operations)
-  ) {
-    return parsed as AesPatch<TEvent>;
-  }
-  throw new Error(`Expected ${file} to contain an aes.patch object`);
 }
 
 function isTypeScriptEventEnvelope(value: unknown): value is {

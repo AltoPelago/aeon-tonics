@@ -29,6 +29,43 @@ test('diffTelex compares complete portable streams and keeps identity outside pa
   assert.equal(diff.summary.unchanged, 2);
 });
 
+test('Telex patches keep same-address header and body records independent', () => {
+  const telex = (source: string) => {
+    const compiled = compile(source);
+    assert.deepEqual(compiled.errors, []);
+    return exportTelex(compiled.events, { includeHeaders: true });
+  };
+  const before = telex('aeon:profile="old header"\n"aeon:profile"="old body"');
+  const after = telex('aeon:profile="new header"\n"aeon:profile"="new body"');
+  const base = parseAesTelex(before);
+  const diff = diffTelex(before, after);
+  assert.deepEqual(diff.diagnostics, []);
+  assert.deepEqual(diff.changes.map(({ path }) => path), ['$.["aeon:profile"]', '$.["aeon:profile"]']);
+  assert.equal(diff.summary.headerChanged, 1);
+
+  const updated = applyAesPatch(base.records, createAesPatch(diff));
+  assert.equal(updated.ok, true);
+  assert.deepEqual(diffTelex(encodePatchedTelex(updated.events, base), after).changes, []);
+
+  const bodyOnly = { includeHeaders: false };
+  const bodyPatch = createAesPatch(diffTelex(before, after, bodyOnly));
+  const updatedBody = applyAesPatch(base.records, bodyPatch, bodyOnly);
+  assert.equal(updatedBody.ok, true);
+  assert.deepEqual(parseAesTelex(encodePatchedTelex(updatedBody.events, base)).records,
+    parseAesTelex(telex('aeon:profile="old header"\n"aeon:profile"="new body"')).records);
+
+  const headerRemoved = telex('"aeon:profile"="new body"');
+  const removal = applyAesPatch(base.records, createAesPatch(diffTelex(before, headerRemoved)));
+  assert.equal(removal.ok, true);
+  assert.deepEqual(diffTelex(encodePatchedTelex(removal.events, base), headerRemoved).changes, []);
+
+  const bodyBase = parseAesTelex(headerRemoved);
+  const addition = applyAesPatch(bodyBase.records, createAesPatch(diffTelex(headerRemoved, after)));
+  assert.equal(addition.ok, true);
+  assert.equal(addition.events[0]?.header, '$.["aeon:profile"]');
+  assert.deepEqual(diffTelex(encodePatchedTelex(addition.events, bodyBase), after).changes, []);
+});
+
 test('portable node tags remain value changes when metadata is excluded', () => {
   const telex = (source: string) => {
     const compiled = compile(source);
@@ -153,7 +190,7 @@ test('classifies datatype, metadata, reference, and header changes', () => {
   );
 
   const changed = new Map(diff.changes.map((change) => [change.path, change]));
-  const header = changed.get('$.["aeon:profile"]');
+  const header = changed.get('$.<"aeon">.profile');
   const a = changed.get('$.a');
   const b = changed.get('$.b');
 
@@ -175,6 +212,20 @@ test('can exclude header changes from comparison', () => {
 
   assert.equal(diff.changes.length, 0);
   assert.equal(diff.summary.unchanged, 1);
+});
+
+test('native header paths identify their plane and group descendants under the header field', () => {
+  const before = compile('aeon:header={"x.y"={leaf=1}}\n"aeon:x.y"=2').events;
+  const after = compile('aeon:header={"x.y"={leaf=3}}\n"aeon:x.y"=4').events;
+  const unlabelled = (events: typeof before) => events.map(({ sourcePlane: _plane, ...event }) => event);
+  const diff = diffAes(unlabelled(before), unlabelled(after));
+  assert.deepEqual(diff.diagnostics, []);
+  assert.deepEqual(summarizeAesDiff(diff).affectedTopLevel, [
+    '$.<"aeon">.["x.y"]', '$.["aeon:x.y"]',
+  ]);
+  const body = diffAes(unlabelled(before), unlabelled(after), { includeHeaders: false });
+  assert.deepEqual(body.diagnostics, []);
+  assert.deepEqual(body.changes.map(({ path }) => path), ['$.["aeon:x.y"]']);
 });
 
 test('can ignore metadata and source span changes', () => {
@@ -246,10 +297,10 @@ test('summarizes diffs for agent planning', () => {
   const summary = summarizeAesDiff(diff, { maxPaths: 3 });
 
   assert.equal(summary.headline, '6 semantic AES changes; 1 added; 1 removed; 4 changed.');
-  assert.deepEqual(summary.affectedTopLevel, ['$.["aeon:profile"]', '$.app', '$.old']);
-  assert.deepEqual(summary.paths, ['$.["aeon:profile"]', '$.app', '$.app.added']);
+  assert.deepEqual(summary.affectedTopLevel, ['$.<"aeon">.profile', '$.app', '$.old']);
+  assert.deepEqual(summary.paths, ['$.<"aeon">.profile', '$.app', '$.app.added']);
   assert.deepEqual(summary.highRisk, [
-    { path: '$.["aeon:profile"]', reasons: ['header'] },
+    { path: '$.<"aeon">.profile', reasons: ['header'] },
     { path: '$.app', reasons: ['reference'] },
     { path: '$.app.count', reasons: ['datatype'] },
     { path: '$.app.ref', reasons: ['reference'] },

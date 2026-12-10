@@ -258,17 +258,22 @@ test('new parser value kinds remain explicitly unsupported by the Titonic model'
 });
 
 test('body identities and export preserve explicit header/body planes for aeon-prefixed keys', () => {
-  const document = createTitonicFromAeon('aeon:header={x={leaf=1}}\n"aeon:x"\\body\\:string="body"\ncopy=~>["aeon:x"].leaf', { requireStrictMode: false });
+  const document = createTitonicFromAeon('aeon:header={x={leaf=1}}\n"aeon:x"\\body\\:object={leaf=2}\ncopy=~>["aeon:x"].leaf', { requireStrictMode: false });
   assert.deepEqual(paths(document, '$.\\body\\'), ['$.["aeon:x"]']);
   const body = exportTitonicAes(document).find((event) => event.key === 'aeon:x' && event.sourcePlane === 'body');
   assert.equal(body?.structuralId, 'body');
   const again = compile(exportTitonicAeon(document));
   assert.deepEqual(again.errors, []);
+  const header = again.header?.fields.get('x');
+  assert.equal(header?.type, 'ObjectNode');
+  assert.equal(document.copy, 2);
   const reference = again.events.find((event) => event.key === 'copy')!.value;
   assert.equal(reference.type, 'PointerReference');
   if (reference.type !== 'PointerReference') throw new Error('Expected pointer');
   assert.deepEqual(reference.path, ['aeon:x', 'leaf']);
   assert.deepEqual(paths(createTitonicFromAeon(exportTitonicAeon(document), { requireStrictMode: false }), '$.\\body\\'), ['$.["aeon:x"]']);
+  const unlabelled = again.events.map(({ sourcePlane: _plane, ...event }) => event);
+  assert.equal(createTitonicFromAes(unlabelled, { requireStrictMode: false }).copy, 2);
 });
 
 test('identity caller AST cannot inject a selector through filter data', () => {

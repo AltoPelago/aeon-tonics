@@ -18,8 +18,12 @@
     "!dist/**/*.test.js.map"
   ],
   "scripts": {
+    "build:minizer": "npm --prefix ../../.. run build --workspace @aeon-tonics/minizer",
+    "prebuild": "npm run build:minizer",
     "build": "node ../../../../aeon/implementations/typescript/node_modules/typescript/bin/tsc -p tsconfig.json",
+    "pretypecheck": "npm run build:minizer",
     "typecheck": "node ../../../../aeon/implementations/typescript/node_modules/typescript/bin/tsc -p tsconfig.json --noEmit",
+    "pretest": "npm run build:minizer",
     "test": "node ../../../../aeon/implementations/typescript/node_modules/typescript/bin/tsc -p tsconfig.json && node --test dist/*.test.js",
     "clean": "rm -rf dist"
   }

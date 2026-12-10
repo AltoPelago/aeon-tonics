@@ -6,6 +6,7 @@ import {
   type TypeAnnotation,
   type Value,
 } from '../../../../../aeon/implementations/typescript/packages/parser/dist/index.js';
+import { documentBindings, type TopLevelBinding } from './header-events.js';
 
 interface NodeHead {
   readonly structuralId?: string | null | undefined;
@@ -21,45 +22,31 @@ export interface MinimizeResult {
   readonly text: string;
 }
 
-interface RootMemberSegment {
-  readonly type: 'member';
-  readonly key: string;
-}
-
 export function minimize(
   aes: readonly AssignmentEvent[],
   options: MinimizeOptions = {},
 ): MinimizeResult {
-  const topLevel = aes.filter(isTopLevelBinding);
-  const text = topLevel
-    .map((event) => renderTopLevelBinding(event))
-    .join('\n');
+  const { header, body, structuredHeader } = documentBindings(aes);
+  const headerLines = structuredHeader
+    ? [`aeon:header={${header.map((binding) => renderMinimizedBinding(binding)).join(',')}}`]
+    : header.map((binding) => renderMinimizedBinding(binding, true));
+  const text = [...headerLines, ...body.map((binding) => renderMinimizedBinding(binding))].join('\n');
 
   return {
     text: options.trailingNewline && text.length > 0 ? `${text}\n` : text,
   };
 }
 
-function isTopLevelBinding(event: AssignmentEvent): boolean {
-  const segments = event.path.segments;
-  const head = segments[0];
-  const tail = segments[1];
-  return segments.length === 2 && head?.type === 'root' && tail?.type === 'member';
-}
-
-function renderTopLevelBinding(event: AssignmentEvent): string {
-  const segment = event.path.segments[1] as RootMemberSegment;
-  if (event.value.type === 'NodeLiteral') return renderNode(event.value, segment.key, {
+export function renderMinimizedBinding({ event, key }: TopLevelBinding, shorthandHeader = false): string {
+  if (shorthandHeader) return `aeon:${key}=${renderValue(event.value)}`;
+  if (event.value.type === 'NodeLiteral') return renderNode(event.value, key, {
     structuralId: event.structuralId,
     datatype: renderDatatype(event.datatype),
     annotations: event.annotations,
   });
-  const aeonShortcutHeader = event.sourcePlane === undefined
-    ? segment.key.startsWith('aeon:') : event.sourcePlane === 'header';
-  const structuralId = aeonShortcutHeader ? '' : renderStructuralIdentity(event.structuralId);
-  const datatype = aeonShortcutHeader ? '' : renderDatatype(event.datatype);
-  const key = aeonShortcutHeader ? segment.key : formatBindingKey(segment.key, datatype);
-  return `${key}${structuralId}${renderAnnotations(event.annotations)}${datatype}=${renderValue(event.value)}`;
+  const structuralId = renderStructuralIdentity(event.structuralId);
+  const datatype = renderDatatype(event.datatype);
+  return `${formatBindingKey(key, datatype)}${structuralId}${renderAnnotations(event.annotations)}${datatype}=${renderValue(event.value)}`;
 }
 
 function renderValue(value: Value): string {

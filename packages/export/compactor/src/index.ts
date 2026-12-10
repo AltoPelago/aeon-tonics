@@ -1,8 +1,9 @@
-import { formatPath, type AssignmentEvent, type AttributeEntry } from '../../../../../aeon/implementations/typescript/packages/aes/dist/index.js';
+import { createHeaderRootPath, formatPath, type AssignmentEvent, type AttributeEntry } from '../../../../../aeon/implementations/typescript/packages/aes/dist/index.js';
 import { compile, type AnnotationRecord } from '../../../../../aeon/implementations/typescript/packages/core/dist/index.js';
 import { tokenize, TokenType, type Token } from '../../../../../aeon/implementations/typescript/packages/lexer/dist/index.js';
 import type { Attribute, Value } from '../../../../../aeon/implementations/typescript/packages/parser/dist/index.js';
-import { minimize } from '../../minizer/dist/index.js';
+import { documentBindings, topLevelHeaderField, topLevelMemberKey } from '../../minizer/dist/header-events.js';
+import { minimize, renderMinimizedBinding } from '../../minizer/dist/index.js';
 
 export type CompactCommentMode = 'semantic' | 'all' | 'none';
 
@@ -14,6 +15,8 @@ export interface CompactOptions {
 export interface CompactResult {
   readonly text: string;
 }
+
+const headerRoot = formatPath(createHeaderRootPath());
 
 interface PreservedComment {
   readonly raw: string;
@@ -63,7 +66,11 @@ function compactSource(
   options: CompactOptions,
 ): CompactResult {
   const compacted = compactWithAnnotations(events, source, annotations, options);
-  if (options.comments === 'none' || annotations.length === 0 || !sourceEvents.some(hasIntrinsicNode)) {
+  const hasHeaderAnnotations = annotations.some(({ target }) =>
+    target.kind === 'path' && target.path.startsWith(`${headerRoot}.`)
+  );
+  if (options.comments === 'none' || annotations.length === 0
+    || (!hasHeaderAnnotations && !sourceEvents.some(hasIntrinsicNode))) {
     return compacted;
   }
 
@@ -73,7 +80,7 @@ function compactSource(
   }
 
   if (events !== sourceEvents && minimize(events).text !== minimize(sourceEvents).text) {
-    throw new Error('Cannot preserve intrinsic node comments when the supplied events differ from the source.');
+    throw new Error('Cannot preserve header or intrinsic node comments when the supplied events differ from the source.');
   }
   // Layout contributes to annotation attachment. Keep authored token offsets when
   // the placement algorithm cannot reconstruct the layout of an intrinsic node.
@@ -84,7 +91,8 @@ function compactSource(
 }
 
 function hasIntrinsicNode(event: AssignmentEvent): boolean {
-  return isTopLevelBinding(event) && (valueHasIntrinsicNode(event.value) || annotationsHaveIntrinsicNode(event.annotations));
+  return (topLevelMemberKey(event) !== undefined || topLevelHeaderField(event) !== undefined)
+    && (valueHasIntrinsicNode(event.value) || annotationsHaveIntrinsicNode(event.annotations));
 }
 
 function valueHasIntrinsicNode(value: Value): boolean {
@@ -141,8 +149,9 @@ function compactWithAnnotations(
   annotations: readonly AnnotationRecord[],
   options: CompactOptions = {},
 ): CompactResult {
-  const topLevel = aes.filter(isTopLevelBinding);
   const comments = collectComments(source, annotations, options.comments ?? 'semantic');
+  if (comments.length === 0) return minimize(aes, options);
+  const { header, body, structuredHeader } = documentBindings(aes);
   const commentsByPath = new Map<string, { comment: PreservedComment; index: number }[]>();
   comments.forEach((comment, index) => {
     if (comment.targetPath === undefined || !comment.placement) return;
@@ -155,7 +164,8 @@ function compactWithAnnotations(
   let commentIndex = 0;
   const used = new Set<number>();
 
-  for (const event of topLevel) {
+  for (const [index, binding] of [...header, ...body].entries()) {
+    const { event } = binding;
     const eventPath = formatPath(event.path);
     while (commentIndex < comments.length && comments[commentIndex]!.offset < event.span.start.offset) {
       if (used.has(commentIndex) || comments[commentIndex]!.targetPath === eventPath) {
@@ -166,6 +176,8 @@ function compactWithAnnotations(
       commentIndex += 1;
     }
 
+    if (structuredHeader && index === 0) lines.push('aeon:header={');
+
     const attached = commentsByPath.get(eventPath) ?? [];
     const leading = attached.filter(({ comment }) => comment.placement?.before === 'key' && !comment.placement.after);
     for (const { comment, index } of leading) {
@@ -173,14 +185,13 @@ function compactWithAnnotations(
       used.add(index);
     }
 
-    const rendered = minimize([event]).text;
-    if (rendered.length > 0) {
-      const placeable = attached.filter(({ index }) => !used.has(index));
-      for (const { index } of placeable) {
-        used.add(index);
-      }
-      lines.push(renderBindingWithComments(rendered, placeable.map(({ comment }) => comment)));
+    const rendered = renderMinimizedBinding(binding, index < header.length && !structuredHeader);
+    const placeable = attached.filter(({ index }) => !used.has(index));
+    for (const { index } of placeable) {
+      used.add(index);
     }
+    lines.push(renderBindingWithComments(rendered, placeable.map(({ comment }) => comment)));
+    if (structuredHeader && index === header.length - 1) lines.push('}');
   }
 
   while (commentIndex < comments.length) {
@@ -196,13 +207,6 @@ function compactWithAnnotations(
   return {
     text: options.trailingNewline && text.length > 0 ? `${text}\n` : text,
   };
-}
-
-function isTopLevelBinding(event: AssignmentEvent): boolean {
-  const segments = event.path.segments;
-  const head = segments[0];
-  const tail = segments[1];
-  return segments.length === 2 && head?.type === 'root' && tail?.type === 'member';
 }
 
 function collectComments(

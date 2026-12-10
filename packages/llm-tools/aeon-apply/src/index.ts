@@ -1,11 +1,16 @@
 import { appendFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import {
+  adaptTypeScriptAssignmentEventsToPortableAes,
   compile,
+  formatPath,
   type AssignmentEvent,
 } from '../../../../../aeon/implementations/typescript/packages/core/dist/index.js';
+import { emitEvents, resolvePaths } from '../../../../../aeon/implementations/typescript/packages/aes/dist/index.js';
+import { documentFromAes } from '../../../../../aeon/implementations/typescript/packages/canonical/dist/from-aes.js';
 import {
   applyAesPatch,
+  diffAes,
   diffAeon,
   summarizeAesDiff,
   type AesDiffDiagnostic,
@@ -20,6 +25,10 @@ import {
   type LedgerKeyPair,
   type LedgerPayload,
 } from '../../../provenance/signed-ledger/dist/index.js';
+
+export { parseAesPatchJson } from '../../aes-diff/dist/index.js';
+
+const patchCompileOptions = { maxAttributeDepth: 2, maxValueNestingDepth: 256 };
 
 export interface AeonApplyOptions {
   readonly write?: boolean;
@@ -120,50 +129,86 @@ export async function applyAeonPatchToFile(
 }
 
 export function applyAeonPatch(source: string, patch: AesPatch, file = ''): AeonApplyTargetResult {
-  const compiled = compile(source, { maxAttributeDepth: 2 });
+  const compiled = compile(source, patchCompileOptions);
   if (compiled.errors.length > 0) {
-    return {
-      file,
-      applicable: false,
-      applied: false,
-      changed: false,
-      diagnostics: compiled.errors.map((error) => ({
-        code: errorCode(error),
-        message: error instanceof Error ? error.message : String(error),
-      })),
-    };
+    return blockedPatch(file, compiled.errors.map((error) => ({
+      code: errorCode(error),
+      message: error.message,
+    })));
   }
 
-  const patched = applyAesPatch(compiled.events, patch);
-  if (!patched.ok) {
+  try {
+    const patched = applyAesPatch(compiled.events, patch);
+    if (!patched.ok) return blockedPatch(file, patched.diagnostics.map(fromAesDiagnostic));
+
+    // Compare semantic records independently of literal spelling and layout.
+    const portable = (events: readonly AssignmentEvent[]) =>
+      adaptTypeScriptAssignmentEventsToPortableAes(events, { includeHeaders: true }).events
+        .map((event) => ({ ...event }));
+    const expected = portable(patched.events);
+    const verify = (output: string) => {
+      const replay = compile(output, patchCompileOptions);
+      return {
+        output,
+        replay,
+        roundTrip: replay.errors.length === 0 ? diffAes(expected, portable(replay.events)) : undefined,
+      };
+    };
+    const render = (events: readonly AssignmentEvent[]) => {
+      const result = verify(minimize(events, { trailingNewline: true }).text);
+      if (result.replay.errors.length === 0 || result.replay.errors.some((error) => error.code !== 'FORWARD_REFERENCE')) {
+        return result;
+      }
+      // A patch can introduce a dependency on a binding that used to follow it.
+      // Try the lexical order used by older patch application in this case.
+      const sorted = [...events].sort((left, right) => formatPath(left.path).localeCompare(formatPath(right.path)));
+      const reordered = verify(minimize(sorted, { trailingNewline: true }).text);
+      return reordered.replay.errors.length === 0 ? reordered : result;
+    };
+
+    let verified = render(patched.events);
+    if (verified.roundTrip?.changes.length && verified.roundTrip.diagnostics.length === 0) {
+      // A scoped patch can change a descendant while its parent event still
+      // carries the old value tree.
+      verified = render(rebuildEvents(patched.events));
+    }
+    const { output, replay, roundTrip } = verified;
+    if (!roundTrip) {
+      return blockedPatch(file, replay.errors.map((error) => ({
+        code: 'AEON_COMPILE_ERROR',
+        message: error.message,
+      })));
+    }
+    if (roundTrip.diagnostics.length > 0) return blockedPatch(file, roundTrip.diagnostics.map(fromAesDiagnostic));
+    const [mismatch] = roundTrip.changes;
+    if (mismatch) {
+      return blockedPatch(file, [{
+        code: 'PATCH_NOT_APPLICABLE',
+        path: mismatch.path,
+        message: 'The rendered AEON does not contain the patched result.',
+      }]);
+    }
+
+    const diff = diffAes(compiled.events, replay.events);
     return {
       file,
-      applicable: false,
+      applicable: diff.diagnostics.length === 0,
       applied: false,
-      changed: false,
-      diagnostics: patched.diagnostics.map(fromAesDiagnostic),
+      changed: diff.changes.length > 0,
+      output,
+      diffSummary: diff.summary,
+      diagnostics: diff.diagnostics.map(fromAesDiagnostic),
     };
+  } catch (error) {
+    return blockedPatch(file, [{
+      code: 'PATCH_NOT_APPLICABLE',
+      message: error instanceof Error ? error.message : String(error),
+    }]);
   }
-
-  const output = materializePatchedAeon(patched.events);
-  const diff = diffAeon(source, output, { includeSourceSpans: false });
-  return {
-    file,
-    applicable: diff.diagnostics.length === 0,
-    applied: false,
-    changed: diff.changes.length > 0,
-    output,
-    diffSummary: diff.summary,
-    diagnostics: diff.diagnostics.map(fromAesDiagnostic),
-  };
 }
 
-export function parseAesPatchJson(text: string): AesPatch {
-  const parsed = JSON.parse(text) as Partial<AesPatch>;
-  if (parsed.format !== 'aes.patch' || parsed.version !== 1 || !Array.isArray(parsed.operations)) {
-    throw new Error('Expected aes.patch version 1 JSON.');
-  }
-  return parsed as AesPatch;
+function blockedPatch(file: string, diagnostics: readonly AeonApplyDiagnostic[]): AeonApplyTargetResult {
+  return { file, applicable: false, applied: false, changed: false, diagnostics };
 }
 
 export function formatAeonApplyText(result: AeonApplyResult): string {
@@ -183,8 +228,13 @@ export function formatAeonApplyText(result: AeonApplyResult): string {
   return `${lines.join('\n')}\n`;
 }
 
-function materializePatchedAeon(events: readonly AssignmentEvent[]): string {
-  return minimize(events, { trailingNewline: true }).text;
+function rebuildEvents(events: readonly AssignmentEvent[]): readonly AssignmentEvent[] {
+  const first = events[0];
+  if (!first) return [];
+  const { document } = documentFromAes({ events }, patchCompileOptions, first.span);
+  const rebuilt = emitEvents(resolvePaths(document, { indexedPaths: true }));
+  if (rebuilt.errors.length > 0) throw rebuilt.errors[0];
+  return rebuilt.events;
 }
 
 async function writeApplyLog(
