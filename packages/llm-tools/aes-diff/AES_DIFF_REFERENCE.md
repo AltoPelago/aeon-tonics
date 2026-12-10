@@ -131,6 +131,9 @@ Operations:
 
 Patches with diagnostics are marked `applicable: false`.
 
+Use `serializeAesPatch` and `parseAesPatchJson` for native patches in JSON.
+They preserve the maps used by native annotations, including nested attribute entries.
+
 ## Patch Application
 
 `applyAesPatch(baseEvents, patch, options?)` applies an AES patch to AES events only.

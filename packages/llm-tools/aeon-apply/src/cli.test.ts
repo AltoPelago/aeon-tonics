@@ -17,6 +17,7 @@ import {
 
 const execFileAsync = promisify(execFile);
 const cliPath = join(dirname(fileURLToPath(import.meta.url)), 'cli.js');
+const diffCliPath = fileURLToPath(new URL('../../aes-diff/dist/cli.js', import.meta.url));
 
 const before = 'aeon:mode = "strict"\napp:object = { status:string = "draft" }';
 const after = 'aeon:mode = "strict"\napp:object = { status:string = "ready" }';
@@ -66,6 +67,26 @@ test('CLI writes accepted patches when --write is provided', async () => {
 
   assert.match(result.stdout, /applied/);
   assert.match(written, /status:string="ready"/);
+});
+
+test('aes-diff and aeon-apply round-trip annotated headers through patch JSON', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aeon-apply-'));
+  const patchFile = join(dir, 'patch.json');
+  const target = join(dir, 'doc.aeon');
+  const expected = join(dir, 'expected.aeon');
+  const original = 'aeon:header={profile@{note="keep"}:string="old",info={item@{flag=true}=1}}\nbody="body"';
+  const updated = original.replace('"old"', '"new"').replace('flag=true', 'flag=false');
+  await writeFile(target, original, 'utf8');
+  await writeFile(expected, updated, 'utf8');
+  const diff = await execFileAsync(process.execPath, [diffCliPath, '--patch', target, expected]);
+  await writeFile(patchFile, diff.stdout, 'utf8');
+
+  await execFileAsync(process.execPath, [cliPath, patchFile, target, '--write']);
+  const output = await readFile(target, 'utf8');
+  assert.deepEqual(compile(output, { maxAttributeDepth: 2 }).errors, []);
+  const replay = diffAeon(updated, output, { compileOptions: { maxAttributeDepth: 2 } });
+  assert.deepEqual(replay.diagnostics, []);
+  assert.deepEqual(replay.changes, []);
 });
 
 test('CLI writes compatible edit logs and signed ledger events', async () => {

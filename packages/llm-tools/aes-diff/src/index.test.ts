@@ -29,6 +29,43 @@ test('diffTelex compares complete portable streams and keeps identity outside pa
   assert.equal(diff.summary.unchanged, 2);
 });
 
+test('Telex patches keep same-address header and body records independent', () => {
+  const telex = (source: string) => {
+    const compiled = compile(source);
+    assert.deepEqual(compiled.errors, []);
+    return exportTelex(compiled.events, { includeHeaders: true });
+  };
+  const before = telex('aeon:profile="old header"\n"aeon:profile"="old body"');
+  const after = telex('aeon:profile="new header"\n"aeon:profile"="new body"');
+  const base = parseAesTelex(before);
+  const diff = diffTelex(before, after);
+  assert.deepEqual(diff.diagnostics, []);
+  assert.deepEqual(diff.changes.map(({ path }) => path), ['$.["aeon:profile"]', '$.["aeon:profile"]']);
+  assert.equal(diff.summary.headerChanged, 1);
+
+  const updated = applyAesPatch(base.records, createAesPatch(diff));
+  assert.equal(updated.ok, true);
+  assert.deepEqual(diffTelex(encodePatchedTelex(updated.events, base), after).changes, []);
+
+  const bodyOnly = { includeHeaders: false };
+  const bodyPatch = createAesPatch(diffTelex(before, after, bodyOnly));
+  const updatedBody = applyAesPatch(base.records, bodyPatch, bodyOnly);
+  assert.equal(updatedBody.ok, true);
+  assert.deepEqual(parseAesTelex(encodePatchedTelex(updatedBody.events, base)).records,
+    parseAesTelex(telex('aeon:profile="old header"\n"aeon:profile"="new body"')).records);
+
+  const headerRemoved = telex('"aeon:profile"="new body"');
+  const removal = applyAesPatch(base.records, createAesPatch(diffTelex(before, headerRemoved)));
+  assert.equal(removal.ok, true);
+  assert.deepEqual(diffTelex(encodePatchedTelex(removal.events, base), headerRemoved).changes, []);
+
+  const bodyBase = parseAesTelex(headerRemoved);
+  const addition = applyAesPatch(bodyBase.records, createAesPatch(diffTelex(headerRemoved, after)));
+  assert.equal(addition.ok, true);
+  assert.equal(addition.events[0]?.header, '$.["aeon:profile"]');
+  assert.deepEqual(diffTelex(encodePatchedTelex(addition.events, bodyBase), after).changes, []);
+});
+
 test('portable node tags remain value changes when metadata is excluded', () => {
   const telex = (source: string) => {
     const compiled = compile(source);

@@ -54,6 +54,66 @@ test('applyAeonPatch renders distinct native header and quoted body operations',
   assert.deepEqual(diffAeon(updated, result.output).changes, []);
 });
 
+test('applyAeonPatch keeps body reference targets before references during a header edit', () => {
+  const original = 'aeon:profile="old"\nzBase={value=1}\naClone=~zBase.value\nbPointer=~>zBase.value';
+  const updated = original.replace('"old"', '"new"');
+  const patch = createAesPatch(diffAeon(original, updated, { pathFilters: ['$.<"aeon">.profile'] }));
+  const result = applyAeonPatch(original, patch);
+  assert.deepEqual(result.diagnostics, []);
+  assert.equal(result.applicable, true);
+  assert.equal(result.output, `${updated}\n`);
+});
+
+test('applyAeonPatch can reorder a new reference behind its target', () => {
+  const original = 'aeon:profile="old"\nb=1\na=2';
+  const updated = 'aeon:profile="new"\na=2\nb=~a';
+  const result = applyAeonPatch(original, createAesPatch(diffAeon(original, updated)));
+  assert.deepEqual(result.diagnostics, []);
+  assert.equal(result.output, `${updated}\n`);
+});
+
+test('applyAeonPatch appends new body bindings in their authored order', () => {
+  const original = 'aeon:profile="old"';
+  const updated = 'aeon:profile="new"\nzBase=1\naCopy=~zBase';
+  const result = applyAeonPatch(original, createAesPatch(diffAeon(original, updated)));
+  assert.deepEqual(result.diagnostics, []);
+  assert.equal(result.output, `${updated}\n`);
+});
+
+test('applyAeonPatch rebuilds headers for scoped descendant changes', () => {
+  const original = 'aeon:header={meta={n=1}}\nbody=10';
+  const updated = original.replace('n=1', 'n=2');
+  const patch = createAesPatch(diffAeon(original, updated, { pathFilters: ['$.<"aeon">.meta.n'] }));
+  assert.equal(patch.operations.length, 1);
+  const result = applyAeonPatch(original, patch);
+  assert.deepEqual(result.diagnostics, []);
+  assert.equal(result.applicable, true);
+  assert.equal(result.changed, true);
+  assert.ok(result.output);
+  assert.deepEqual(diffAeon(result.output, updated).changes, []);
+});
+
+test('applyAeonPatch adds double-digit indexes in full and scoped list patches', () => {
+  const original = 'aeon:header={items=[0,1,2,3,4,5,6,7,8]}\nbody=10';
+  const updated = original.replace('7,8', '7,8,9,10');
+  for (const options of [{}, { pathFilters: ['$.<"aeon">.items[9]', '$.<"aeon">.items[10]'] }]) {
+    const result = applyAeonPatch(original, createAesPatch(diffAeon(original, updated, options)));
+    assert.deepEqual(result.diagnostics, []);
+    assert.ok(result.output);
+    assert.deepEqual(diffAeon(result.output, updated).changes, []);
+  }
+});
+
+test('applyAeonPatch declines detached assignments before writing output', () => {
+  const original = 'aeon:profile="old"\nbody=10';
+  const updated = 'aeon:header={meta={n=2}}\nbody=10';
+  const patch = createAesPatch(diffAeon(original, updated, { pathFilters: ['$.<"aeon">.meta.n'] }));
+  const result = applyAeonPatch(original, patch);
+  assert.equal(result.applicable, false);
+  assert.equal(result.output, undefined);
+  assert.equal(result.diagnostics[0]?.code, 'PATCH_NOT_APPLICABLE');
+});
+
 test('applyAeonPatch rejects stale targets conservatively', () => {
   const patch = createAesPatch(diffAeon(before, after));
   const stale = before.replace('"draft"', '"other"');

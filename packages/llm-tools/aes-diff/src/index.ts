@@ -276,21 +276,21 @@ export function diffAes<TEvent extends AesEvent>(
   const after = indexEvents('after', afterEvents, resolvedOptions,
     resolvedOptions.includeHeaders ? undefined : matchingLegacyBodyPaths(afterEvents, beforeEvents, resolvedOptions.pathFilters));
   const diagnostics = [...before.diagnostics, ...after.diagnostics];
-  const paths = [...new Set([...before.events.keys(), ...after.events.keys()])].sort();
+  const keys = [...new Set([...before.events.keys(), ...after.events.keys()])].sort();
   const changes: AesChange<TEvent>[] = [];
   let unchanged = 0;
 
-  for (const path of paths) {
-    const beforeEvent = before.events.get(path);
-    const afterEvent = after.events.get(path);
+  for (const key of keys) {
+    const beforeEvent = before.events.get(key);
+    const afterEvent = after.events.get(key);
 
     if (!beforeEvent && afterEvent) {
-      changes.push({ kind: 'added', path, after: afterEvent.event });
+      changes.push({ kind: 'added', path: afterEvent.path, after: afterEvent.event });
       continue;
     }
 
     if (beforeEvent && !afterEvent) {
-      changes.push({ kind: 'removed', path, before: beforeEvent.event });
+      changes.push({ kind: 'removed', path: beforeEvent.path, before: beforeEvent.event });
       continue;
     }
 
@@ -298,6 +298,7 @@ export function diffAes<TEvent extends AesEvent>(
       continue;
     }
 
+    const { path } = beforeEvent;
     const delta = compareEvents(
       alignLegacyPlane(beforeEvent.event, beforeEvent.semantic, afterEvent.event),
       alignLegacyPlane(afterEvent.event, afterEvent.semantic, beforeEvent.event),
@@ -386,7 +387,7 @@ export function summarizeAesDiff<TEvent extends AesEvent>(
   options: SummarizeAesDiffOptions = {},
 ): AesDiffPlanningSummary {
   const maxPaths = options.maxPaths ?? 20;
-  const paths = diff.changes.map((change) => change.path);
+  const paths = [...new Set(diff.changes.map((change) => change.path))];
   const visiblePaths = maxPaths < 0 ? paths : paths.slice(0, maxPaths);
   const affectedTopLevel = [...new Set(paths.map(topLevelPath))].sort();
   const highRisk = diff.changes.flatMap((change): AesDiffHighRiskChange[] => {
@@ -448,6 +449,33 @@ export function createAesPatch<TEvent extends AesEvent>(diff: AesDiffResult<TEve
   };
 }
 
+export function serializeAesPatch(patch: AesPatch<AesEvent>): string {
+  return `${JSON.stringify(patch, (_key, value: unknown) =>
+    value instanceof Map ? { $aeonMap: [...value.entries()] } : value, 2)}\n`;
+}
+
+export function parseAesPatchJson<TEvent extends AesEvent = AssignmentEvent>(text: string): AesPatch<TEvent> {
+  const parsed = JSON.parse(text, (_key, value: unknown) => {
+    if (!value || typeof value !== 'object' || !('$aeonMap' in value) || Object.keys(value).length !== 1) {
+      return value;
+    }
+    const entries = value.$aeonMap;
+    if (!Array.isArray(entries) || entries.some((entry: unknown) =>
+      !Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== 'string'
+    )) {
+      throw new Error('Invalid AEON annotation map in AES patch.');
+    }
+    const map = new Map<string, unknown>(entries);
+    if (map.size !== entries.length) throw new Error('Duplicate key in AES patch annotation map.');
+    return map;
+  }) as Partial<AesPatch<TEvent>> | null;
+  if (parsed?.format !== 'aes.patch' || parsed.version !== 1 || typeof parsed.applicable !== 'boolean'
+    || !Array.isArray(parsed.operations) || !Array.isArray(parsed.diagnostics)) {
+    throw new Error('Expected aes.patch version 1 JSON.');
+  }
+  return parsed as AesPatch<TEvent>;
+}
+
 export function applyAesPatch<TEvent extends AesEvent>(
   baseEvents: readonly TEvent[],
   patch: AesPatch<TEvent>,
@@ -467,12 +495,16 @@ export function applyAesPatch<TEvent extends AesEvent>(
 
   const indexed = indexEvents('before', baseEvents, resolvedOptions);
   const diagnostics: AesDiffDiagnostic[] = [...indexed.diagnostics];
-  const next = new Map([...indexed.events.entries()].map(([path, entry]) => [path, entry.event]));
+  const scopedKeys = new Set(indexed.events.keys());
+  // Keep the base event order so a reference can still follow its target.
+  const next = new Map(baseEvents.map((event) => [eventIndexKey(aesEventPath(event), event), event]));
+  const baseKeys = new Set(next.keys());
 
   for (const operation of patch.operations) {
+    const key = eventIndexKey(operation.path, operation.op === 'add' ? operation.after : operation.before);
     switch (operation.op) {
       case 'add':
-        if (next.has(operation.path)) {
+        if (next.has(key)) {
           diagnostics.push({
             code: 'PATCH_STALE_BASE',
             path: operation.path,
@@ -480,10 +512,11 @@ export function applyAesPatch<TEvent extends AesEvent>(
           });
           continue;
         }
-        next.set(operation.path, operation.after);
+        next.set(key, operation.after);
+        scopedKeys.add(key);
         break;
       case 'remove': {
-        const existing = next.get(operation.path);
+        const existing = scopedKeys.has(key) ? next.get(key) : undefined;
         if (!existing || !eventsMatch(existing, operation.before, operation.path, resolvedOptions)) {
           diagnostics.push({
             code: 'PATCH_STALE_BASE',
@@ -492,11 +525,12 @@ export function applyAesPatch<TEvent extends AesEvent>(
           });
           continue;
         }
-        next.delete(operation.path);
+        next.delete(key);
+        scopedKeys.delete(key);
         break;
       }
       case 'replace': {
-        const existing = next.get(operation.path);
+        const existing = scopedKeys.has(key) ? next.get(key) : undefined;
         if (!existing || !eventsMatch(existing, operation.before, operation.path, resolvedOptions)) {
           diagnostics.push({
             code: 'PATCH_STALE_BASE',
@@ -505,7 +539,21 @@ export function applyAesPatch<TEvent extends AesEvent>(
           });
           continue;
         }
-        next.set(operation.path, operation.after);
+        const nextKey = eventIndexKey(operation.path, operation.after);
+        if (nextKey !== key) {
+          if (next.has(nextKey)) {
+            diagnostics.push({
+              code: 'PATCH_STALE_BASE',
+              path: operation.path,
+              message: `Cannot replace ${operation.path}; destination plane already contains this path`,
+            });
+            continue;
+          }
+          next.delete(key);
+          scopedKeys.delete(key);
+          scopedKeys.add(nextKey);
+        }
+        next.set(nextKey, operation.after);
         break;
       }
       default: {
@@ -523,11 +571,20 @@ export function applyAesPatch<TEvent extends AesEvent>(
     };
   }
 
+  const portableHeaders: TEvent[] = [];
+  const existing: TEvent[] = [];
+  const added: TEvent[] = [];
+  for (const [key, event] of next) {
+    if (isPortableHeader(event)) portableHeaders.push(event);
+    else (baseKeys.has(key) ? existing : added).push(event);
+  }
+  // Diff paths sort lexically. New native events have source positions that
+  // restore authored order for reference targets and multi-digit list indexes.
+  added.sort((left, right) => isPortableRecord(left) || isPortableRecord(right)
+    ? 0 : left.span.start.offset - right.span.start.offset);
   return {
     ok: true,
-    events: [...next.entries()]
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([, event]) => event),
+    events: [...portableHeaders, ...existing, ...added],
     diagnostics: [],
   };
 }
@@ -673,7 +730,8 @@ function indexEvents<TEvent extends AesEvent>(
     if (!matchesPathFilters(path, options.pathFilters)) {
       continue;
     }
-    if (indexed.has(path)) {
+    const key = eventIndexKey(path, event);
+    if (indexed.has(key)) {
       diagnostics.push({
         code: 'DUPLICATE_PATH',
         side,
@@ -685,7 +743,7 @@ function indexEvents<TEvent extends AesEvent>(
       }
     }
 
-    indexed.set(path, {
+    indexed.set(key, {
       path,
       event,
       semantic: normalizeEvent(path, event, options, header),
@@ -905,6 +963,15 @@ function aesEventPath(event: AesEvent): string {
     return path;
   }
   return formatPath(event.path);
+}
+
+function eventIndexKey(path: string, event: AesEvent): string {
+  // Telex v1 addresses can coincide across its two record fields.
+  return isPortableHeader(event) ? `${path}\0header` : path;
+}
+
+function isPortableHeader(event: AesEvent): boolean {
+  return isPortableRecord(event) && typeof event.header === 'string';
 }
 
 function isHeaderEvent(event: AesEvent, ambiguousHeaderPrefix: boolean): boolean {
