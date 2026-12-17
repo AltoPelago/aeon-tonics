@@ -41,8 +41,11 @@ interface Projection { readonly local: string; readonly offset: string; readonly
 interface Gap { readonly epoch: number; readonly before: number; readonly after: number; readonly zone: string }
 type Disposition = 'selected' | 'preserved' | 'transformed' | 'null' | 'rejected' | 'unresolved';
 
+const wtcProfile = 'aeon.wtc.zone-resolution.v1';
+
 export interface WtcResolution {
   readonly claim: string;
+  readonly profile: typeof wtcProfile;
   readonly profileStatus: ProfileStatus;
   readonly authorityAssessment: AuthorityAssessment;
   readonly zoneMapping: Readonly<{ cardinality: 'one' | 'many' | 'zero' | 'unresolved'; candidates: readonly Candidate[] }> | null;
@@ -60,6 +63,7 @@ export interface WtcResolution {
   readonly intrinsicDisposition?: 'disregardedByReference';
   readonly effectiveConflictAuthority?: ConflictPolicy;
   readonly effectiveGapPolicy?: GapPolicy;
+  readonly effectiveDisambiguation?: OverlapPolicy;
   readonly transformation?: 'replaceIntrinsicInstant';
   readonly nullDatatype?: 'datetime';
   readonly value?: string | null;
@@ -67,7 +71,9 @@ export interface WtcResolution {
   readonly targetFractionDigits?: number;
 }
 
-const noMapping = { cardinality: 'unresolved', candidates: [] } as const;
+const conflictPolicies = ['reject', 'temporal', 'reference', 'preserve'] as const;
+const overlapPolicies = ['reject', 'earlier', 'later', 'preserve'] as const;
+const gapPolicies = ['reject', 'null', 'previousValid', 'nextValid', 'preserveClaim'] as const;
 
 function offsetText(seconds: number): string {
   const magnitude = Math.abs(seconds);
@@ -111,9 +117,10 @@ function mapLocal(rules: WtcZoneRules, local: number, digits: string, zone: stri
   const candidates = [...offsets].sort((a, b) => b - a)
     .filter(offset => offsetAt(rules, local - offset) === offset)
     .map(offset => candidate(local - offset, digits, offset));
+  if (candidates.length > 0) return { candidates };
   let before = rules.initialOffset;
   for (const { epoch, offset: after } of rules.transitions) {
-    if (candidates.length === 0 && local >= epoch + before && local < epoch + after) {
+    if (local >= epoch + before && local < epoch + after) {
       return { candidates, gap: { epoch, before, after, zone } };
     }
     before = after;
@@ -126,12 +133,17 @@ function covered(authority: WtcAuthority, date: string): boolean {
 }
 
 function reject(claim: string, diagnostic: string): WtcResolution {
-  return { claim, profileStatus: 'rejected', authorityAssessment: 'unresolved', zoneMapping: null,
+  return { claim, profile: wtcProfile, profileStatus: 'rejected', authorityAssessment: 'unresolved', zoneMapping: null,
     offsetAgreement: null, disposition: 'rejected', selected: null, diagnostic };
 }
 
 /** Explicit named-zone operation. GP admission never calls this implicitly. */
 export function resolveWtc(claim: string, options: WtcOptions = {}): WtcResolution {
+  if ((options.conflictAuthority !== undefined && !conflictPolicies.includes(options.conflictAuthority)) ||
+      (options.disambiguation !== undefined && !overlapPolicies.includes(options.disambiguation)) ||
+      (options.gapPolicy !== undefined && !gapPolicies.includes(options.gapPolicy))) {
+    return reject(claim, 'unsupported_policy');
+  }
   const parsed = parseClaim(claim);
   if (parsed === null || parsed.context === null || /[\r\n]/.test(claim)) return reject(claim, 'malformed_wtc');
   if (parsed.minute === null || parsed.second === null) return reject(claim, 'incomplete_civil_fields');
@@ -146,8 +158,8 @@ export function resolveWtc(claim: string, options: WtcOptions = {}): WtcResoluti
   const numeric = anchor !== null && !isUtc && anchor !== '-00:00' ? offsetSeconds(anchor) : null;
   const intrinsic = isUtc ? local : numeric === null ? null : local - numeric;
   const unresolved: WtcResolution = {
-    claim, profileStatus: 'admitted', authorityAssessment: 'unresolved',
-    zoneMapping: isUtc ? null : noMapping, offsetAgreement: isUtc ? 'notApplicable' :
+    claim, profile: wtcProfile, profileStatus: 'admitted', authorityAssessment: 'unresolved',
+    zoneMapping: isUtc ? null : { cardinality: 'unresolved', candidates: [] }, offsetAgreement: isUtc ? 'notApplicable' :
       anchor === null ? 'absent' : anchor === '-00:00' ? 'unknown' : null,
     intrinsicInstant: intrinsic === null ? null : utc(intrinsic, digits), disposition: 'unresolved',
     selected: null, projection: null,
@@ -158,8 +170,8 @@ export function resolveWtc(claim: string, options: WtcOptions = {}): WtcResoluti
   const rules = authority.zone(name);
   if (rules === undefined) return { ...unresolved, diagnostic: 'zone_unavailable' };
   const assessed: WtcResolution = {
-    ...unresolved, authorityAssessment: 'confirmed', authority: authority.identity,
-    authorityCoverage: authority.coverage, authoredZone: name,
+    ...unresolved, authorityAssessment: 'confirmed', authority: Object.freeze({ ...authority.identity }),
+    authorityCoverage: Object.freeze({ ...authority.coverage }), authoredZone: name,
     ...(rules.canonicalName === undefined ? {} : { canonicalZone: rules.canonicalName }),
   };
   if (isUtc) {
@@ -206,6 +218,7 @@ export function resolveWtc(claim: string, options: WtcOptions = {}): WtcResoluti
     return { ...decision, ...materializeWtcGap(decision, policy, digits, authority) };
   }
   const overlap = options.disambiguation ?? 'preserve';
+  if (count > 1) decision = { ...decision, effectiveDisambiguation: overlap };
   if (count > 1 && (overlap === 'preserve' || overlap === 'reject')) {
     return { ...decision, disposition: overlap === 'reject' ? 'rejected' : 'preserved' };
   }
@@ -230,6 +243,7 @@ export function materializeWtcGap(
   targetFractionDigits?: number; resultAuthority?: string; authority?: WtcAuthorityIdentity;
 }> {
   const { claim } = prior;
+  if (!gapPolicies.includes(policy)) return { claim, disposition: 'rejected', diagnostic: 'unsupported_policy', value: null };
   if (!('zoneMapping' in prior) || prior.zoneMapping?.cardinality !== 'zero' || prior.gap === undefined ||
       prior.authority === undefined || (prior.authorityAssessment !== 'confirmed' && prior.intrinsicDisposition !== 'disregardedByReference')) {
     return { claim, disposition: 'rejected', diagnostic: 'confirmed_zone_gap_required', value: null };
@@ -238,9 +252,9 @@ export function materializeWtcGap(
       !covered(authority, claim.slice(0, 10))) {
     return { claim, disposition: 'rejected', diagnostic: 'authority_mismatch', value: null };
   }
-  if (policy === 'reject') return { claim, disposition: 'rejected', diagnostic: 'zone_gap', authority: authority.identity };
-  if (policy === 'null') return { claim, disposition: 'null', diagnostic: 'zone_gap', nullDatatype: 'datetime', authority: authority.identity };
-  if (policy === 'preserveClaim') return { claim, disposition: 'preserved', value: claim, authority: authority.identity };
+  if (policy === 'reject') return { claim, disposition: 'rejected', diagnostic: 'zone_gap', authority: prior.authority };
+  if (policy === 'null') return { claim, disposition: 'null', diagnostic: 'zone_gap', nullDatatype: 'datetime', authority: prior.authority };
+  if (policy === 'preserveClaim') return { claim, disposition: 'preserved', value: claim, authority: prior.authority };
   if (!Number.isInteger(digits) || digits < 0 || digits > 9) {
     return { claim, disposition: 'rejected', diagnostic: 'unsupported_fraction_precision', value: null };
   }
@@ -249,9 +263,14 @@ export function materializeWtcGap(
   const offset = previous ? before : after;
   if (offset % 60 !== 0) return { claim, disposition: 'rejected', diagnostic: 'target_offset_precision_loss', value: null };
   const local = utc(epoch + offset - (previous ? 1 : 0), (previous ? '9' : '0').repeat(digits)).slice(0, -1);
+  if (!representableLocal(local)) return { claim, disposition: 'rejected', diagnostic: 'target_year_out_of_range', value: null };
   return { claim, disposition: 'transformed', value: `${local}${offsetText(offset)}&${zone}`,
     effectivePolicy: policy, losses: ['civilCoordinate'], targetFractionDigits: digits,
-    resultAuthority: authority.identity.release, authority: authority.identity };
+    resultAuthority: authority.identity.release, authority: prior.authority };
+}
+
+function representableLocal(local: string): boolean {
+  return /^[0-9]{4}-/.test(local) && !local.startsWith('0000-');
 }
 
 export type WtcExportTarget = 'preserve' | 'drop-offset' | 'drop-zone' | 'drop-provenance' | 'resolved-wtc';
@@ -270,21 +289,34 @@ export function exportWtc(
   }
   const loss = { 'drop-offset': 'authoredOffset', 'drop-zone': 'authoredZone', 'drop-provenance': 'authorityProvenance' } as const;
   const target = options.target;
-  if (target in loss && !options.allowLossyExport) return refuse('loss_not_authorized');
+  const dropsOffset = target === 'drop-offset' && parsed.anchor !== null;
+  const lossKind = target === 'drop-zone' || target === 'drop-provenance' || dropsOffset
+    ? loss[target as keyof typeof loss] : undefined;
+  if (lossKind !== undefined && !options.allowLossyExport) return refuse('loss_not_authorized');
   let value = claim;
-  if (target === 'drop-offset' && parsed.anchor !== null) {
+  if (dropsOffset && parsed.anchor !== null) {
     value = claim.slice(0, claim.indexOf('&') - parsed.anchor.length) + '&' + parsed.context;
   } else if (target === 'drop-zone') {
     value = claim.slice(0, claim.indexOf('&'));
   } else if (target === 'resolved-wtc') {
-    const selected = resolution.selected;
-    if (selected === null) return refuse('unresolved_export');
-    if (selected.offset.length !== 6) return refuse('target_offset_precision_loss');
-    const seconds = Date.parse(selected.instant) / 1000;
-    const local = utc(Math.floor(seconds) + offsetSeconds(selected.offset), parsed.fraction).slice(0, -1);
-    value = local + selected.offset + '&' + parsed.context;
+    if (resolution.disposition === 'transformed' && resolution.gap && resolution.value) {
+      value = resolution.value;
+    } else {
+      const selected = resolution.selected;
+      if (selected === null) return refuse('unresolved_export');
+      const projection = resolution.projection;
+      if (!projection && (parsed.anchor === 'Z' || resolution.effectiveConflictAuthority === 'temporal')) {
+        return refuse('unresolved_export');
+      }
+      const offset = projection?.offset ?? selected.offset;
+      if (offset.length !== 6) return refuse('target_offset_precision_loss');
+      const local = projection?.local ??
+        utc(Math.floor(Date.parse(selected.instant) / 1000) + offsetSeconds(offset), parsed.fraction).slice(0, -1);
+      if (!representableLocal(local)) return refuse('target_year_out_of_range');
+      value = local + offset + '&' + parsed.context;
+    }
   }
-  const losses = target in loss ? [loss[target as keyof typeof loss]] : [];
+  const losses = lossKind === undefined ? [] : [lossKind];
   const transformed = losses.length > 0 || value !== claim;
   return { claim, disposition: transformed ? 'transformed' : 'preserved', value, losses, reportedExact: !transformed,
     outbound: { value, ...(target === 'drop-provenance' ? {} : { authority }) },

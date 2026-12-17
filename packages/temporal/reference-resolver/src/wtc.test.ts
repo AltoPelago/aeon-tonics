@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  materializeGap, referenceLeapAuthority, referenceMelbourneAuthority, resolveTemporalClaim, resolveWtc,
+  exportWtc, materializeGap, materializeWtcGap, referenceLeapAuthority, referenceMelbourneAuthority, resolveTemporalClaim, resolveWtc,
   type WtcAuthority,
 } from './index.js';
 
@@ -36,4 +36,55 @@ test('the legacy materializer refuses a contradicted leap claim as a timezone ga
   assert.equal(leap.mappingCardinality, 'zero');
   assert.equal(leap.authorityAssessment, 'contradicted');
   assert.equal(materializeGap(leap, 'nextValid', referenceMelbourneAuthority).outcome, 'rejected');
+});
+
+test('resolved export uses the zone projection for UTC and temporal-authoritative claims', () => {
+  for (const [claim, policy, wanted] of [
+    ['2025-10-05T02:30:00Z&Australia/Melbourne', {}, '2025-10-05T13:30:00+11:00&Australia/Melbourne'],
+    ['2025-10-05T03:30:00+10:00&Australia/Melbourne',
+      { conflictAuthority: 'temporal' } as const, '2025-10-05T04:30:00+11:00&Australia/Melbourne'],
+  ] as const) {
+    const prior = resolveWtc(claim, { authority, ...policy });
+    const out = exportWtc(prior, { target: 'resolved-wtc' });
+    assert.equal(out.value, wanted);
+    assert.equal(out.disposition, 'transformed');
+    assert.equal(resolveWtc(wanted, { authority }).selected?.instant, prior.selected?.instant);
+  }
+});
+
+test('resolved export retains a materialized gap and a missing offset has no loss', () => {
+  const gap = resolveWtc('2025-10-05T02:30:00.25&Australia/Melbourne',
+    { authority, gapPolicy: 'nextValid', targetFractionDigits: 3 });
+  assert.equal(exportWtc(gap, { target: 'resolved-wtc' }).value, gap.value);
+  const ordinary = resolveWtc('2025-10-05T13:30:00&Australia/Melbourne', { authority });
+  const noLoss = exportWtc(ordinary, { target: 'drop-offset' });
+  assert.equal(noLoss.value, ordinary.claim);
+  assert.equal(noLoss.disposition, 'preserved');
+});
+
+test('gap assessment snapshots authority identity and refuses unrepresentable years', () => {
+  const identity = { ...authority.identity };
+  const provider = { ...authority, identity };
+  const prior = resolveWtc('2025-10-05T02:30:00&Australia/Melbourne', { authority: provider });
+  identity.release = 'later-build';
+  assert.equal(prior.authority?.release, authority.identity.release);
+  assert.equal(materializeWtcGap(prior, 'nextValid', 3, provider).diagnostic, 'authority_mismatch');
+  const edge: WtcAuthority = {
+    ...authority,
+    coverage: { from: '0001-01-01', untilExclusive: '0001-01-02' },
+    zone: () => ({ initialOffset: 0, transitions: [{ epoch: Date.parse('0001-01-01T00:00:00Z') / 1000, offset: 3600 }] }),
+  };
+  const unrepresentable = resolveWtc('0001-01-01T00:30:00&Australia/Melbourne',
+    { authority: edge, gapPolicy: 'previousValid', targetFractionDigits: 0 });
+  assert.equal(unrepresentable.diagnostic, 'target_year_out_of_range');
+});
+
+test('rejects unsupported runtime policy and starts unresolved mappings independently', () => {
+  const claim = '2025-10-05T02:30:00+10:00&Australia/Melbourne';
+  const result = resolveWtc(claim, { authority, conflictAuthority: 'unexpected' as 'reference' });
+  assert.equal(result.diagnostic, 'unsupported_policy');
+  const first = resolveWtc(claim);
+  const second = resolveWtc(claim);
+  assert.deepEqual(first.zoneMapping, second.zoneMapping);
+  assert.notEqual(first.zoneMapping?.candidates, second.zoneMapping?.candidates);
 });

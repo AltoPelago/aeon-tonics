@@ -58,10 +58,11 @@ export function loadWtcFixtures(ctsRoot) {
       const zoneinfo = join(directory, 'zoneinfo');
       execFileSync('zic', ['-b', 'fat', '-r', compileRange, '-d', zoneinfo, ...releaseFiles.slice(0, -1)], { cwd: directory });
       const realZoneinfo = realpathSync(zoneinfo);
-      const aliases = new Map(readFileSync(join(directory, 'backward'), 'utf8').split('\n').flatMap(line => {
-        const [kind, target, alias] = line.trim().split(/\s+/);
-        return kind === 'Link' ? [[alias, target]] : [];
-      }));
+      const aliases = new Map(releaseFiles.slice(0, -1).flatMap(file =>
+        readFileSync(join(directory, file), 'utf8').split('\n').flatMap(line => {
+          const [kind, target, alias] = line.trim().split(/\s+/);
+          return kind === 'Link' ? [[alias, target]] : [];
+        })));
       const cache = new Map();
       const lookup = name => {
         if (!/^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+.-]+)*$/.test(name) || name.split('/').includes('..')) return undefined;

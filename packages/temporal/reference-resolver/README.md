@@ -53,9 +53,13 @@ The runner verifies the CTS manifest, catalogue, timezone archives, and GP
 schema digests. It compiles the archived timezone sources to bounded TZif data
 and reads that data in TypeScript. Transport vectors exercise AEON source
 emission and portable AES decoding through Telex, with GP schema validation
-through AEOS on the AEOS path. Export vectors inspect the serialized Tonic
+through AEOS on the AEOS path. The lookup counter observes the harness's injected timezone provider. The SDK and AEOS entry points receive no resolver callback. Export vectors inspect the serialized Tonic
 target separately from the retained authoring envelope. The JSON report
-records revisions, authority digests and every case verdict. Omitting the
+records the Tonics revision, authority digests, and every case verdict.
+Transport evidence records its caller-supplied AEON checkout HEAD, dirty
+status, and a separate digest of executable workspace `dist` files. Build the
+transport packages from a clean checkout before replay to bind a build to its
+source revision. The report does not infer build provenance from Git HEAD. Omitting the
 two transport arguments reports those six cases as unsupported. The full
 run supplies one candidate implementation for
 [roadmap #193](https://github.com/AltoPelago/roadmap/issues/193).

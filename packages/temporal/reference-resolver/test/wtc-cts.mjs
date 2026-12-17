@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import {
@@ -26,6 +26,29 @@ function claimFacts(value) {
   return { authoredZone, authoredOffset: /(Z|[+-]\d\d:\d\d)$/.exec(reading)?.[1] ?? null };
 }
 
+function workspaceDistFingerprint(root) {
+  const distFiles = [];
+  function collect(directory) {
+    for (const item of readdirSync(directory, { withFileTypes: true })) {
+      const file = join(directory, item.name);
+      if (item.isDirectory()) collect(file);
+      else if (item.isFile() && /\.(?:[cm]?js|json|wasm)$/.test(item.name)) distFiles.push(file);
+    }
+  }
+  for (const pkg of readdirSync(join(root, 'packages'), { withFileTypes: true })) {
+    if (!pkg.isDirectory()) continue;
+    const directory = join(root, 'packages', pkg.name, 'dist');
+    try { collect(directory); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  const digest = createHash('sha256');
+  for (const file of distFiles.sort()) {
+    const rel = relative(root, file).split(sep).join('/');
+    const hash = createHash('sha256').update(readFileSync(file)).digest('hex');
+    digest.update(JSON.stringify([rel, hash]) + '\n');
+  }
+  return { sha256: digest.digest('hex'), files: distFiles.length };
+}
+
 async function loadTransport(typescriptRoot, schemaPath) {
   if (!typescriptRoot && !schemaPath) return undefined;
   if (!typescriptRoot || !schemaPath) throw new Error('Transport requires both the TypeScript and GP schema paths');
@@ -34,10 +57,21 @@ async function loadTransport(typescriptRoot, schemaPath) {
   if (schemaSha256 !== 'fae69bce4d9a102a3c43ccdbf3a948a7353ae60b46c4b247067c900e63ac583e') {
     throw new Error('GP schema does not match the pinned specification revision');
   }
-  const open = name => import(pathToFileURL(resolve(typescriptRoot, 'packages', name, 'dist/index.js')).href);
+  const transportRoot = realpathSync(typescriptRoot);
+  function open(name) {
+    const entry = resolve(transportRoot, 'packages', name, 'dist/index.js');
+    if (realpathSync(entry) !== entry) throw new Error(`Expected local built ${name} entry point`);
+    return import(pathToFileURL(entry).href);
+  }
+  const artifacts = workspaceDistFingerprint(transportRoot);
   const [sdk, aeos] = await Promise.all([open('sdk'), open('aeos')]);
   const schema = aeos.parseSchemaSource(bytes.toString('utf8'));
-  const inputRevision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: typescriptRoot, encoding: 'utf8' }).trim();
+  const git = args => execFileSync('git', args, { cwd: transportRoot, encoding: 'utf8' }).trim();
+  const provenance = {
+    checkoutHead: git(['rev-parse', 'HEAD']),
+    checkoutDirty: git(['status', '--porcelain', '--untracked-files=normal']) !== '',
+    workspaceDist: artifacts,
+  };
   function checkTransport(channel, claim) {
     const { telex, records, compile } = sdk.aeonToTelex('value:wtc = ' + claim + '\n');
     assert.deepEqual(compile.errors, []);
@@ -56,7 +90,7 @@ async function loadTransport(typescriptRoot, schemaPath) {
     assert.equal(returned?.value, out.value);
     return { datatype: returned.datatype, payload: returned.value };
   }
-  return { checkTransport, inputRevision, schemaSha256 };
+  return { checkTransport, provenance, schemaSha256 };
 }
 
 const [root, typescriptRoot, schemaPath] = process.argv.slice(2);
@@ -115,6 +149,7 @@ if (!root || ![3, 5].includes(process.argv.length)) {
             authorities: { leapSeconds: { ref, coverageThrough, positiveTransitionEpochSeconds: new Set(positiveTransitionEpochSeconds) } } });
           assert.equal(prior.authorityAssessment, 'contradicted');
           assert.equal(prior.mappingCardinality, 'zero');
+          assert.deepEqual(prior.candidates, []);
           assert.deepEqual(prior.authorities, [ref]);
         } else {
           prior = resolution(claim, originAuthority);
@@ -176,7 +211,7 @@ if (!root || ![3, 5].includes(process.argv.length)) {
     const trackedChanges = execFileSync('git', ['status', '--porcelain', '--untracked-files=normal'],
       { cwd: import.meta.dirname, encoding: 'utf8' }).trim() !== '';
     console.log(JSON.stringify({ ctsCommit, implementationRevision: revision, dirty: trackedChanges,
-      ...(transport === undefined ? {} : { transportRevision: transport.inputRevision, gpSchemaSha256: transport.schemaSha256 }),
+      ...(transport === undefined ? {} : { transportArtifacts: transport.provenance, gpSchemaSha256: transport.schemaSha256 }),
       authorities: [...authorities.values()].map(authority => authority.identity),
       qualification: counts.fail || counts.unsupported ? 'incomplete' : 'candidate', counts, results }, null, 2));
     if (counts.fail) process.exitCode = 1;
