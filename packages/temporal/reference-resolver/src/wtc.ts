@@ -273,7 +273,8 @@ function representableLocal(local: string): boolean {
   return /^[0-9]{4}-/.test(local) && !local.startsWith('0000-');
 }
 
-export type WtcExportTarget = 'preserve' | 'drop-offset' | 'drop-zone' | 'drop-provenance' | 'resolved-wtc';
+const exportTargets = ['preserve', 'drop-offset', 'drop-zone', 'drop-provenance', 'resolved-wtc'] as const;
+export type WtcExportTarget = typeof exportTargets[number];
 
 export function exportWtc(
   resolution: WtcResolution,
@@ -282,13 +283,15 @@ export function exportWtc(
   const claim = resolution.claim;
   const parsed = parseClaim(claim);
   const authority = resolution.authority;
-  const refuse = (diagnostic: string) => ({ claim, disposition: 'rejected', value: null, diagnostic });
+  const refuse = (diagnostic: string) => ({ claim, disposition: 'rejected' as const, value: null, diagnostic });
   if (parsed === null || parsed.context === null || authority === undefined) return refuse('unresolved_export');
-  if (options.targetFractionDigits !== undefined && parsed.fraction.length > options.targetFractionDigits) {
-    return refuse('target_precision_loss');
-  }
   const loss = { 'drop-offset': 'authoredOffset', 'drop-zone': 'authoredZone', 'drop-provenance': 'authorityProvenance' } as const;
   const target = options.target;
+  if (!exportTargets.includes(target)) return refuse('unsupported_policy');
+  const maximumDigits = options.targetFractionDigits;
+  if (maximumDigits !== undefined && (!Number.isInteger(maximumDigits) || maximumDigits < 0 || maximumDigits > 9)) {
+    return refuse('unsupported_fraction_precision');
+  }
   const dropsOffset = target === 'drop-offset' && parsed.anchor !== null;
   const lossKind = target === 'drop-zone' || target === 'drop-provenance' || dropsOffset
     ? loss[target as keyof typeof loss] : undefined;
@@ -316,9 +319,16 @@ export function exportWtc(
       value = local + offset + '&' + parsed.context;
     }
   }
-  const losses = lossKind === undefined ? [] : [lossKind];
+  const outboundClaim = parseClaim(value);
+  if (outboundClaim === null) return refuse('unrepresentable_export');
+  if (maximumDigits !== undefined && outboundClaim.fraction.length > maximumDigits) {
+    return refuse('target_precision_loss');
+  }
+  const losses = target === 'resolved-wtc' ? [...(resolution.losses ?? [])] :
+    lossKind === undefined ? [] : [lossKind];
   const transformed = losses.length > 0 || value !== claim;
-  return { claim, disposition: transformed ? 'transformed' : 'preserved', value, losses, reportedExact: !transformed,
+  const disposition = transformed ? 'transformed' : 'preserved';
+  return { claim, disposition, value, losses, reportedExact: !transformed,
     outbound: { value, ...(target === 'drop-provenance' ? {} : { authority }) },
     envelope: { authoredClaim: claim, authority } };
 }

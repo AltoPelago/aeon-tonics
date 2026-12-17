@@ -55,7 +55,16 @@ test('resolved export uses the zone projection for UTC and temporal-authoritativ
 test('resolved export retains a materialized gap and a missing offset has no loss', () => {
   const gap = resolveWtc('2025-10-05T02:30:00.25&Australia/Melbourne',
     { authority, gapPolicy: 'nextValid', targetFractionDigits: 3 });
-  assert.equal(exportWtc(gap, { target: 'resolved-wtc' }).value, gap.value);
+  const exported = exportWtc(gap, { target: 'resolved-wtc', targetFractionDigits: 3 });
+  assert.equal(exported.value, gap.value);
+  assert.ok('losses' in exported);
+  assert.deepEqual(exported.losses, ['civilCoordinate']);
+  const restricted = exportWtc(gap, { target: 'resolved-wtc', targetFractionDigits: 2 });
+  assert.ok('diagnostic' in restricted);
+  assert.equal(restricted.diagnostic, 'target_precision_loss');
+  const shorterGap = resolveWtc(gap.claim,
+    { authority, gapPolicy: 'nextValid', targetFractionDigits: 1 });
+  assert.equal(exportWtc(shorterGap, { target: 'resolved-wtc', targetFractionDigits: 1 }).value, shorterGap.value);
   const ordinary = resolveWtc('2025-10-05T13:30:00&Australia/Melbourne', { authority });
   const noLoss = exportWtc(ordinary, { target: 'drop-offset' });
   assert.equal(noLoss.value, ordinary.claim);
