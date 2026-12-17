@@ -1,3 +1,6 @@
+import { gregorianEpochSecond, isLeapYear, parseClaim, validDate, type ParsedClaim } from './claim.js';
+export * from './wtc.js';
+
 export type ProfileStatus = 'admitted' | 'rejected';
 export type AuthorityAssessment = 'confirmed' | 'contradicted' | 'unresolved';
 export type MappingCardinality = 'zero' | 'one' | 'many' | 'unresolved';
@@ -94,18 +97,6 @@ const gregorianMonthNames = Object.freeze([
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ]);
-
-interface ParsedClaim {
-  readonly year: number;
-  readonly month: number;
-  readonly day: number;
-  readonly hour: number;
-  readonly minute: number | null;
-  readonly second: number | null;
-  readonly fraction: string;
-  readonly anchor: string | null;
-  readonly context: string | null;
-}
 
 export function classifyTemporalContext(context: string, knownTimezones: ReadonlySet<string> = new Set()): TemporalContextKind {
   if (context === 'local') return 'local';
@@ -254,8 +245,9 @@ export function materializeGap(
   policy: GapPolicy,
   authority?: TimezoneTransitionAuthority,
 ): MaterializationResult {
-  if (resolution.mappingCardinality !== 'zero') {
-    return { outcome: 'rejected', reason: 'gap policy requires a zero-candidate mapping', provenance: [`policy:${policy}`] };
+  if (resolution.mappingCardinality !== 'zero' || resolution.profileStatus !== 'admitted' ||
+      resolution.authorityAssessment !== 'confirmed' || resolution.contextKind !== 'timezone') {
+    return { outcome: 'rejected', reason: 'gap policy requires a confirmed timezone gap', provenance: [`policy:${policy}`] };
   }
   if (policy === 'reject') return { outcome: 'rejected', reason: 'temporal coordinate falls in a gap', provenance: ['policy:reject'] };
   if (policy === 'null') return { outcome: 'null', datatype: 'datetime', reason: 'temporal coordinate falls in a gap', provenance: ['policy:null'] };
@@ -263,6 +255,11 @@ export function materializeGap(
   if (authority === undefined) return { outcome: 'rejected', reason: 'gap authority is unavailable', provenance: [`policy:${policy}`] };
   const parsed = parseClaim(resolution.claim);
   if (parsed === null) return { outcome: 'rejected', reason: 'malformed temporal claim', provenance: [`policy:${policy}`] };
+  const appliedAuthority = resolution.authorities.find(ref => ref.kind === 'tzdb');
+  if (appliedAuthority?.id !== authority.ref.id || appliedAuthority.version !== authority.ref.version ||
+      parsed.context !== authority.zone || resolution.claim.slice(0, 10) !== authority.gap.date || parsed.hour !== authority.gap.hour) {
+    return { outcome: 'rejected', reason: 'gap authority does not match the assessment', provenance: [`policy:${policy}`] };
+  }
   const replacement = policy === 'previousValid'
     ? { ...parsed, hour: authority.gap.hour - 1, minute: 59, second: 59, anchor: authority.gap.previousOffset }
     : { ...parsed, hour: authority.gap.hour + 1, minute: 0, second: 0, anchor: authority.gap.nextOffset };
@@ -442,21 +439,6 @@ function assessAnchoredZone(parsed: ParsedClaim, timezone: TimezoneTransitionAut
   return 'unresolved';
 }
 
-function parseClaim(claim: string): ParsedClaim | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2})(?::(\d{2})?)?(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:\d{2})?(?:&(.+))?$/.exec(claim);
-  if (match === null) return null;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const hour = Number(match[4]);
-  const minute = match[5] === undefined || match[5] === '' ? null : Number(match[5]);
-  const second = match[6] === undefined ? null : Number(match[6]);
-  const anchor = match[8] ?? null;
-  if (!validDate(year, month, day) || hour > 23 || (minute !== null && minute > 59) || (second !== null && second > 60)) return null;
-  if (anchor !== null && anchor !== 'Z' && (Number(anchor.slice(1, 3)) > 23 || Number(anchor.slice(4, 6)) > 59)) return null;
-  return { year, month, day, hour, minute, second, fraction: match[7] ?? '', anchor, context: match[9] ?? null };
-}
-
 function ordinaryCandidate(parsed: ParsedClaim): TemporalCandidate | null {
   if (parsed.minute === null || parsed.second === null || parsed.second === 60 || parsed.anchor === null || parsed.anchor === '-00:00') return null;
   const offset = parsed.anchor === 'Z' ? 0 : offsetMinutes(parsed.anchor);
@@ -468,28 +450,6 @@ function leapBoundaryEpochSecond(parsed: ParsedClaim): bigint | null {
   if (parsed.minute === null || parsed.second !== 60 || parsed.anchor === null || parsed.anchor === '-00:00') return null;
   const offset = parsed.anchor === 'Z' ? 0 : offsetMinutes(parsed.anchor);
   return gregorianEpochSecond(parsed.year, parsed.month, parsed.day, parsed.hour, parsed.minute, 59) + 1n - BigInt(offset * 60);
-}
-
-function gregorianEpochSecond(year: number, month: number, day: number, hour: number, minute: number, second: number): bigint {
-  return (dateOrdinal(year, month, day) - dateOrdinal(1970, 1, 1)) * 86_400n
-    + BigInt(hour * 3_600 + minute * 60 + second);
-}
-
-function dateOrdinal(year: number, month: number, day: number): bigint {
-  const priorYear = BigInt(year - 1);
-  const priorDays = priorYear * 365n + priorYear / 4n - priorYear / 100n + priorYear / 400n;
-  const monthDays = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
-  return priorDays + BigInt(monthDays[month - 1]! + (month > 2 && isLeapYear(year) ? 1 : 0) + day - 1);
-}
-
-function validDate(year: number, month: number, day: number): boolean {
-  if (year < 1 || year > 9999 || month < 1 || month > 12) return false;
-  const days = [31, isLeapYear(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  return day >= 1 && day <= days[month - 1]!;
-}
-
-function isLeapYear(year: number): boolean {
-  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
 }
 
 function offsetMinutes(offset: string): number {

@@ -18,6 +18,7 @@
   "scripts": {
     "build": "node ../../../../aeon/implementations/typescript/node_modules/typescript/bin/tsc -p tsconfig.json",
     "typecheck": "node ../../../../aeon/implementations/typescript/node_modules/typescript/bin/tsc -p tsconfig.json --noEmit",
-    "test": "node ../../../../aeon/implementations/typescript/node_modules/typescript/bin/tsc -p tsconfig.json && node --test dist/*.test.js"
+    "test": "node ../../../../aeon/implementations/typescript/node_modules/typescript/bin/tsc -p tsconfig.json && node --test dist/*.test.js",
+    "test:wtc-cts": "npm run --silent build && node test/wtc-cts.mjs"
   }
 }
