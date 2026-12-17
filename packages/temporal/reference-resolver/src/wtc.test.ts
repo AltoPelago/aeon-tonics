@@ -97,3 +97,27 @@ test('rejects unsupported runtime policy and starts unresolved mappings independ
   assert.deepEqual(first.zoneMapping, second.zoneMapping);
   assert.notEqual(first.zoneMapping?.candidates, second.zoneMapping?.candidates);
 });
+
+
+test('an instant-bearing gap shift applies overlap policy at the boundary', () => {
+  const epoch = Date.parse('2025-01-01T00:00:00Z') / 1000;
+  const selectedAuthority: WtcAuthority = {
+    ...authority, zone: () => ({
+      initialOffset: 0,
+      transitions: [{ epoch, offset: 7200 }, { epoch: epoch + 3600, offset: 3600 }],
+    }),
+  };
+  const claim = '2025-01-01T01:00:00&Example/Adjacent';
+  const resolve = (disambiguation?: 'earlier' | 'later') => resolveWtc(claim, {
+    authority: selectedAuthority, ...(disambiguation ? { disambiguation } : {}),
+  });
+  const preserve = resolve();
+  assert.equal(preserve.zoneMapping?.cardinality, 'zero');
+  assert.equal(materializeWtcGap(preserve, 'nextValid', 0, selectedAuthority).diagnostic, 'ambiguous_gap_boundary');
+  assert.equal(materializeWtcGap(resolve('earlier'), 'nextValid', 0, selectedAuthority).value,
+    '2025-01-01T02:00:00+02:00&Example/Adjacent');
+  assert.equal(materializeWtcGap(resolve('later'), 'nextValid', 0, selectedAuthority).value,
+    '2025-01-01T02:00:00+01:00&Example/Adjacent');
+  assert.equal(materializeWtcGap({ ...preserve }, 'nextValid', 0, selectedAuthority).diagnostic,
+    'confirmed_zone_gap_required');
+});
