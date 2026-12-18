@@ -12,12 +12,14 @@ import { loadWtcFixtures } from './wtc-authorities.mjs';
 function compare(expected, actual, field) {
   if (Array.isArray(expected)) {
     assert.ok(Array.isArray(actual) && expected.length === actual.length, field);
-    expected.forEach((item, i) => compare(item, actual[i], `${field}[${i}]`));
+    return expected.map((item, i) => compare(item, actual[i], `${field}[${i}]`));
   } else if (expected !== null && typeof expected === 'object') {
     assert.ok(actual !== null && typeof actual === 'object', field);
-    for (const [key, value] of Object.entries(expected)) compare(value, actual[key], `${field}.${key}`);
+    return Object.fromEntries(Object.entries(expected).map(([key, value]) =>
+      [key, compare(value, actual[key], `${field}.${key}`)]));
   } else {
     assert.equal(actual, expected, field);
+    return actual;
   }
 }
 
@@ -93,24 +95,35 @@ async function loadTransport(typescriptRoot, schemaPath) {
   return { checkTransport, provenance, schemaSha256 };
 }
 
-const [root, typescriptRoot, schemaPath] = process.argv.slice(2);
-if (!root || ![3, 5].includes(process.argv.length)) {
-  process.stderr.write('Usage: node test/wtc-cts.mjs <aeonite-cts checkout> [<built AEON TypeScript root> <pinned GP schema>]\n');
+const argv = process.argv.slice(2);
+const sunDial = argv[0] === '--sun-dial';
+const [root, typescriptRoot, schemaPath] = sunDial ? argv.slice(1) : argv;
+if (!root || !(sunDial ? argv.length === 2 : [1, 3].includes(argv.length))) {
+  process.stderr.write('Usage: node test/wtc-cts.mjs [--sun-dial] <aeonite-cts checkout> [<built AEON TypeScript root> <pinned GP schema>]\n');
   process.exitCode = 2;
 } else {
-  const fixtures = loadWtcFixtures(root);
+  const fixtures = loadWtcFixtures(root, sunDial);
   try {
-    const { suite, authorities, leap, ctsCommit } = fixtures;
+    const { suite, authorities, leap, ctsCommit, suiteSha256 } = fixtures;
     const transport = await loadTransport(typescriptRoot, schemaPath);
     function run(row) {
       const { input, operation } = row;
       const { claim } = input;
       let lookups = 0;
-      function authority(release = suite.defaults.authority) {
+      function authority(release = suite.defaults.authority, coverage = input.authorityCoverage ?? suite.defaults.authorityCoverage) {
         const fixture = authorities.get(release);
         if (fixture === undefined) return undefined;
-        return { identity: fixture.identity, coverage: input.authorityCoverage ?? suite.defaults.authorityCoverage,
-          zone(name) { lookups += 1; return fixture.lookup(name); } };
+        return { identity: fixture.identity, coverage: { ...coverage },
+          zone(name) {
+            lookups += 1;
+            const rules = fixture.lookup(name);
+            if (input.authorityEvidence === undefined || rules === undefined) return rules;
+            assert.equal(input.authorityEvidence, 'withholdPreTransitionInterval');
+            const cutoff = Date.parse('2025-04-05T16:00:00Z') / 1000;
+            const transitions = rules.transitions.filter(item => item.epoch >= cutoff);
+            assert.equal(transitions[0]?.epoch, cutoff, 'Expected Melbourne transition at evidence cutoff');
+            return { ...rules, initialOffset: transitions[0].offset, transitions, evidenceFrom: cutoff };
+          } };
       }
       function resolution(value = claim, selected = authority(input.authority)) {
         const result = resolveWtc(value, {
@@ -154,13 +167,16 @@ if (!root || ![3, 5].includes(process.argv.length)) {
         } else {
           prior = resolution(claim, originAuthority);
         }
-        const target = input.materializationAuthority === undefined ? originAuthority : authority(input.materializationAuthority);
+        const target = input.materializationAuthority === undefined && input.materializationAuthorityCoverage === undefined
+          ? originAuthority : authority(input.materializationAuthority, input.materializationAuthorityCoverage);
+        if (input.allowReassessment !== undefined) assert.equal(input.allowReassessment, false);
+        const before = JSON.stringify(prior);
         const result = materializeWtcGap(prior, input.gapPolicy, input.targetFractionDigits, target);
         assert.equal(result.claim, claim);
-        if (!input.sourceProfile && target?.identity.release === originAuthority?.identity.release) {
+        if (result.authority !== undefined || Object.hasOwn(row.expected, "resultAuthority")) {
           assert.deepEqual(result.authority, originAuthority?.identity);
         }
-        return result;
+        return { ...result, assessmentUnchanged: JSON.stringify(prior) === before };
       }
       if (operation === 'compare-authorities') {
         const results = input.authorities.map(release => {
@@ -199,8 +215,13 @@ if (!root || ![3, 5].includes(process.argv.length)) {
         return { id: row.id, status: 'unsupported', reason: `${row.input.channel} AEON build and GP schema were not supplied` };
       }
       try {
-        compare(row.expected, run(row), row.id);
-        return { id: row.id, status: 'pass' };
+        const actual = run(row);
+        const observed = compare(row.expected, actual, row.id);
+        if ((row.operation === 'resolve' && actual.authorityAssessment !== 'unresolved') ||
+            (row.operation === 'materialize' && Object.hasOwn(row.expected, 'resultAuthority'))) {
+          observed.authority = actual.authority;
+        }
+        return { id: row.id, status: 'pass', observed };
       } catch (error) {
         return { id: row.id, status: 'fail', detail: error.message };
       }
@@ -210,7 +231,7 @@ if (!root || ![3, 5].includes(process.argv.length)) {
     const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: import.meta.dirname, encoding: 'utf8' }).trim();
     const trackedChanges = execFileSync('git', ['status', '--porcelain', '--untracked-files=normal'],
       { cwd: import.meta.dirname, encoding: 'utf8' }).trim() !== '';
-    console.log(JSON.stringify({ ctsCommit, implementationRevision: revision, dirty: trackedChanges,
+    console.log(JSON.stringify({ ctsCommit, suiteSha256, implementationRevision: revision, dirty: trackedChanges,
       ...(transport === undefined ? {} : { transportArtifacts: transport.provenance, gpSchemaSha256: transport.schemaSha256 }),
       authorities: [...authorities.values()].map(authority => authority.identity),
       qualification: counts.fail || counts.unsupported ? 'incomplete' : 'candidate', counts, results }, null, 2));

@@ -34,14 +34,16 @@ function readTzif(path) {
   return { initialOffset: offsets[0], transitions: rules };
 }
 
-export function loadWtcFixtures(ctsRoot) {
+export function loadWtcFixtures(ctsRoot, sunDial = false) {
   const root = resolve(ctsRoot, 'cts/wtc-zone-resolution/v1');
   function pinned(path, expected) {
     const bytes = readFileSync(join(root, path));
     if (digest(bytes) !== expected) throw new Error(`Invalid CTS fixture digest for ${path}`);
     return bytes;
   }
-  const manifest = JSON.parse(pinned('wtc-zone-resolution-cts.v1.next.json', manifestHash));
+  const manifest = JSON.parse(sunDial
+    ? pinned('wtc-zone-resolution-cts.v1.sun-dial.next.json', '16bf56d998207c11cb0dc76b2f794b3d3176ee994a7592ebda5309688283007c')
+    : pinned('wtc-zone-resolution-cts.v1.next.json', manifestHash));
   const [suitePin] = manifest.suites;
   const suite = JSON.parse(pinned(suitePin.file, suitePin.content_sha256));
   const scratch = mkdtempSync(join(tmpdir(), 'tonics-wtc-cts-'));
@@ -56,7 +58,7 @@ export function loadWtcFixtures(ctsRoot) {
       execFileSync('tar', ['-xzf', join(root, asset.file), ...releaseFiles], { cwd: directory });
       if (readFileSync(join(directory, 'version'), 'utf8').trim() !== release) throw new Error('Wrong tzdata release');
       const zoneinfo = join(directory, 'zoneinfo');
-      execFileSync('zic', ['-b', 'fat', '-r', compileRange, '-d', zoneinfo, ...releaseFiles.slice(0, -1)], { cwd: directory });
+      execFileSync('zic', ['-b', 'fat', ...(sunDial ? [] : ['-r', compileRange]), '-d', zoneinfo, ...releaseFiles.slice(0, -1)], { cwd: directory });
       const realZoneinfo = realpathSync(zoneinfo);
       const aliases = new Map(releaseFiles.slice(0, -1).flatMap(file =>
         readFileSync(join(directory, file), 'utf8').split('\n').flatMap(line => {
@@ -78,8 +80,9 @@ export function loadWtcFixtures(ctsRoot) {
       authorities.set(release, { identity: { id: pin.id, release, sha256: pin.sha256 }, lookup });
     }
     const leapPin = manifest.assets.find(item => item.id === 'ietf:leap-seconds.list@2017-01-01-fixture');
-    const leap = JSON.parse(pinned(leapPin.file, leapPin.content_sha256));
-    return { suite, authorities, leap, ctsCommit, close: () => rmSync(scratch, { recursive: true, force: true }) };
+    const leap = leapPin && JSON.parse(pinned(leapPin.file, leapPin.content_sha256));
+    return { suite, authorities, leap, suiteSha256: suitePin.content_sha256,
+      ctsCommit: sunDial ? 'f4d3fc8eaae1a7d1c34b208f1957d85f6e544c43' : ctsCommit, close: () => rmSync(scratch, { recursive: true, force: true }) };
   } catch (error) {
     rmSync(scratch, { recursive: true, force: true });
     throw error;

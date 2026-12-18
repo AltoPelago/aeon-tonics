@@ -63,3 +63,19 @@ source revision. The report does not infer build provenance from Git HEAD. Omitt
 two transport arguments reports those six cases as unsupported. The full
 run supplies one candidate implementation for
 [roadmap #193](https://github.com/AltoPelago/roadmap/issues/193).
+
+### Sun-dial boundary replay
+
+Use the CTS checkout containing the separately pinned Sun-dial manifest:
+
+```sh
+npm run --silent test:wtc-cts -- --sun-dial "$CTS_ROOT"
+```
+
+The report includes the observed fields checked for each case. This suite has
+no transport vectors. The original invocation still runs the 69-case corpus
+and uses the AEON TypeScript build and GP schema for its transport cases.
+
+Follow-on gap materialization consumes a resolver-issued assessment and
+requires the same authority identity and coverage. To change those inputs,
+call the resolver explicitly to obtain a new assessment.

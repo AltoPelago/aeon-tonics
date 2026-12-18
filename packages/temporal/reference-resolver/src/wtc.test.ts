@@ -97,3 +97,68 @@ test('rejects unsupported runtime policy and starts unresolved mappings independ
   assert.deepEqual(first.zoneMapping, second.zoneMapping);
   assert.notEqual(first.zoneMapping?.candidates, second.zoneMapping?.candidates);
 });
+
+
+test('an instant-bearing gap shift applies overlap policy at the boundary', () => {
+  const epoch = Date.parse('2025-01-01T00:00:00Z') / 1000;
+  const selectedAuthority: WtcAuthority = {
+    ...authority, zone: () => ({
+      initialOffset: 0,
+      transitions: [{ epoch, offset: 7200 }, { epoch: epoch + 3600, offset: 3600 }],
+    }),
+  };
+  const claim = '2025-01-01T01:00:00&Example/Adjacent';
+  const resolve = (disambiguation?: 'earlier' | 'later') => resolveWtc(claim, {
+    authority: selectedAuthority, ...(disambiguation ? { disambiguation } : {}),
+  });
+  const preserve = resolve();
+  assert.equal(preserve.zoneMapping?.cardinality, 'zero');
+  assert.equal(materializeWtcGap(preserve, 'nextValid', 0, selectedAuthority).diagnostic, 'ambiguous_gap_boundary');
+  assert.equal(materializeWtcGap(resolve('earlier'), 'nextValid', 0, selectedAuthority).value,
+    '2025-01-01T02:00:00+02:00&Example/Adjacent');
+  assert.equal(materializeWtcGap(resolve('later'), 'nextValid', 0, selectedAuthority).value,
+    '2025-01-01T02:00:00+01:00&Example/Adjacent');
+  assert.equal(materializeWtcGap({ ...preserve }, 'nextValid', 0, selectedAuthority).diagnostic,
+    'confirmed_zone_gap_required');
+});
+
+test('UTC evidence uses exact fractional half-open bounds', () => {
+  const cutoff = Date.parse('2025-01-01T12:00:00Z') / 1000 + 0.9;
+  for (const [edge, expected] of [
+    ['evidenceFrom', ['unresolved', 'selected']],
+    ['evidenceUntilExclusive', ['selected', 'unresolved']],
+  ] as const) {
+    const cfg: WtcAuthority = { ...authority,
+      zone: () => ({ initialOffset: 0, transitions: [], [edge]: cutoff }) };
+    const actual = ['899999999', '900000000'].map(digits =>
+      resolveWtc(`2025-01-01T12:00:00.${digits}Z&Etc/Test`, { authority: cfg }).disposition);
+    assert.deepEqual(actual, expected);
+  }
+});
+
+test('gap assessment retains the nearest boundary and reads structural transition fields', () => {
+  class Transition {
+    constructor(private readonly seconds: number, private readonly delta: number) {}
+    get epoch() { return this.seconds; }
+    get offset() { return this.delta; }
+  }
+  const epoch = Date.parse('2025-01-01T00:00:00Z') / 1000;
+  const transitions = [new Transition(epoch, 7200), new Transition(epoch + 1800, 3600)];
+  const cfg: WtcAuthority = { ...authority, zone: () => ({ initialOffset: 0, transitions }) };
+  const prior = resolveWtc('2025-01-01T01:00:00&Test/Adjacent', { authority: cfg });
+  assert.equal(prior.zoneMapping?.cardinality, 'zero');
+  transitions.splice(0);
+  assert.equal(materializeWtcGap(prior, 'nextValid', 0, cfg).value, '2025-01-01T01:30:00+01:00&Test/Adjacent');
+});
+
+test('gap-boundary coverage takes precedence over an unevidenced output offset', () => {
+  const epoch = Date.parse('2025-01-01T00:00:00Z') / 1000;
+  const cfg: WtcAuthority = { ...authority, zone: () => ({
+    initialOffset: 30,
+    transitions: [{ epoch, offset: 7200 }],
+    evidenceFrom: epoch - 86400 + 1800,
+  }) };
+  const prior = resolveWtc('2025-01-01T01:00:00&Test/Coverage', { authority: cfg });
+  assert.equal(prior.zoneMapping?.cardinality, 'zero');
+  assert.equal(materializeWtcGap(prior, 'previousValid', 0, cfg).diagnostic, 'authority_outside_coverage');
+});
