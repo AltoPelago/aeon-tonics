@@ -78,7 +78,8 @@ export interface WtcResolution {
 const conflictPolicies = ['reject', 'temporal', 'reference', 'preserve'] as const;
 const overlapPolicies = ['reject', 'earlier', 'later', 'preserve'] as const;
 const gapPolicies = ['reject', 'null', 'previousValid', 'nextValid', 'preserveClaim'] as const;
-type Shift = { coordinate: number; offset: number; disambiguation?: OverlapPolicy } | { diagnostic: string };
+type Shift = { coordinate: number; offset: number; disambiguation?: OverlapPolicy }
+  | { coordinate: number; diagnostic: string };
 type EvidenceBounds = { readonly evidenceFrom?: number | undefined; readonly evidenceUntilExclusive?: number | undefined };
 type GapShifts = Readonly<{ previousValid: Shift; nextValid: Shift; bounds: EvidenceBounds }>;
 const gapAssessments = new WeakMap<WtcResolution, GapShifts>();
@@ -196,14 +197,14 @@ function mapLocal(rules: WtcZoneRules, local: number, zone: string) {
 }
 
 function assessShift(rules: WtcZoneRules, coordinate: number, offsets: readonly number[], overlap: OverlapPolicy): Shift {
-  if (!representable(coordinate)) return { diagnostic: 'target_year_out_of_range' };
+  if (!representable(coordinate)) return { coordinate, diagnostic: 'target_year_out_of_range' };
   const candidates = candidateEpochs(rules, coordinate, offsets);
   if (candidates.length > 1 && (overlap === 'preserve' || overlap === 'reject')) {
-    return { diagnostic: 'ambiguous_gap_boundary' };
+    return { coordinate, diagnostic: 'ambiguous_gap_boundary' };
   }
   const selected = overlap === 'later' ? candidates.at(-1) : candidates[0];
-  if (selected === undefined) return { diagnostic: 'authority_outside_coverage' };
-  if (!representable(selected.epoch)) return { diagnostic: 'target_year_out_of_range' };
+  if (selected === undefined) return { coordinate, diagnostic: 'authority_outside_coverage' };
+  if (!representable(selected.epoch)) return { coordinate, diagnostic: 'target_year_out_of_range' };
   return { coordinate, offset: selected.offset, ...(candidates.length > 1 ? { disambiguation: overlap } : {}) };
 }
 
@@ -382,12 +383,15 @@ export function materializeWtcGap(
   }
   const previous = policy === 'previousValid';
   const shift = evidence[policy];
+  const { coordinate } = shift;
+  const fraction = (previous ? '9' : '0').repeat(digits);
+  if (representable(coordinate) && !hasEvidence(evidence.bounds, coordinate, fraction, true)) {
+    return refuseBound('authority_outside_coverage');
+  }
   if ('diagnostic' in shift) return refuseBound(shift.diagnostic);
-  const { coordinate, offset, disambiguation } = shift;
+  const { offset, disambiguation } = shift;
   if (offset % 60 !== 0) return refuseBound('target_offset_precision_loss');
   const { zone } = prior.gap;
-  const fraction = (previous ? '9' : '0').repeat(digits);
-  if (!hasEvidence(evidence.bounds, coordinate, fraction, true)) return refuseBound('authority_outside_coverage');
   const local = utc(coordinate, fraction).slice(0, -1);
   return { ...bound, disposition: 'transformed', value: `${local}${offsetText(offset)}&${zone}`,
     effectivePolicy: policy, losses: ['civilCoordinate'], targetFractionDigits: digits,

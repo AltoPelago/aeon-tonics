@@ -150,3 +150,15 @@ test('gap assessment retains the nearest boundary and reads structural transitio
   transitions.splice(0);
   assert.equal(materializeWtcGap(prior, 'nextValid', 0, cfg).value, '2025-01-01T01:30:00+01:00&Test/Adjacent');
 });
+
+test('gap-boundary coverage takes precedence over an unevidenced output offset', () => {
+  const epoch = Date.parse('2025-01-01T00:00:00Z') / 1000;
+  const cfg: WtcAuthority = { ...authority, zone: () => ({
+    initialOffset: 30,
+    transitions: [{ epoch, offset: 7200 }],
+    evidenceFrom: epoch - 86400 + 1800,
+  }) };
+  const prior = resolveWtc('2025-01-01T01:00:00&Test/Coverage', { authority: cfg });
+  assert.equal(prior.zoneMapping?.cardinality, 'zero');
+  assert.equal(materializeWtcGap(prior, 'previousValid', 0, cfg).diagnostic, 'authority_outside_coverage');
+});
