@@ -42,7 +42,7 @@ export function loadWtcFixtures(ctsRoot, sunDial = false) {
     return bytes;
   }
   const manifest = JSON.parse(sunDial
-    ? pinned('wtc-zone-resolution-cts.v1.sun-dial.next.json', '3a39503736f587be4a7cf22a2fcaa8dc15298321b59c92730cb6cc93cd75a0ea')
+    ? pinned('wtc-zone-resolution-cts.v1.sun-dial.next.json', '16bf56d998207c11cb0dc76b2f794b3d3176ee994a7592ebda5309688283007c')
     : pinned('wtc-zone-resolution-cts.v1.next.json', manifestHash));
   const [suitePin] = manifest.suites;
   const suite = JSON.parse(pinned(suitePin.file, suitePin.content_sha256));
@@ -82,7 +82,7 @@ export function loadWtcFixtures(ctsRoot, sunDial = false) {
     const leapPin = manifest.assets.find(item => item.id === 'ietf:leap-seconds.list@2017-01-01-fixture');
     const leap = leapPin && JSON.parse(pinned(leapPin.file, leapPin.content_sha256));
     return { suite, authorities, leap, suiteSha256: suitePin.content_sha256,
-      ctsCommit: sunDial ? '68ef90318c79524c63202223ea4d2f1652a92381' : ctsCommit, close: () => rmSync(scratch, { recursive: true, force: true }) };
+      ctsCommit: sunDial ? 'f4d3fc8eaae1a7d1c34b208f1957d85f6e544c43' : ctsCommit, close: () => rmSync(scratch, { recursive: true, force: true }) };
   } catch (error) {
     rmSync(scratch, { recursive: true, force: true });
     throw error;

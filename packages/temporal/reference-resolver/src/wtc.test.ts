@@ -121,3 +121,32 @@ test('an instant-bearing gap shift applies overlap policy at the boundary', () =
   assert.equal(materializeWtcGap({ ...preserve }, 'nextValid', 0, selectedAuthority).diagnostic,
     'confirmed_zone_gap_required');
 });
+
+test('UTC evidence uses exact fractional half-open bounds', () => {
+  const cutoff = Date.parse('2025-01-01T12:00:00Z') / 1000 + 0.9;
+  for (const [edge, expected] of [
+    ['evidenceFrom', ['unresolved', 'selected']],
+    ['evidenceUntilExclusive', ['selected', 'unresolved']],
+  ] as const) {
+    const cfg: WtcAuthority = { ...authority,
+      zone: () => ({ initialOffset: 0, transitions: [], [edge]: cutoff }) };
+    const actual = ['899999999', '900000000'].map(digits =>
+      resolveWtc(`2025-01-01T12:00:00.${digits}Z&Etc/Test`, { authority: cfg }).disposition);
+    assert.deepEqual(actual, expected);
+  }
+});
+
+test('gap assessment retains the nearest boundary and reads structural transition fields', () => {
+  class Transition {
+    constructor(private readonly seconds: number, private readonly delta: number) {}
+    get epoch() { return this.seconds; }
+    get offset() { return this.delta; }
+  }
+  const epoch = Date.parse('2025-01-01T00:00:00Z') / 1000;
+  const transitions = [new Transition(epoch, 7200), new Transition(epoch + 1800, 3600)];
+  const cfg: WtcAuthority = { ...authority, zone: () => ({ initialOffset: 0, transitions }) };
+  const prior = resolveWtc('2025-01-01T01:00:00&Test/Adjacent', { authority: cfg });
+  assert.equal(prior.zoneMapping?.cardinality, 'zero');
+  transitions.splice(0);
+  assert.equal(materializeWtcGap(prior, 'nextValid', 0, cfg).value, '2025-01-01T01:30:00+01:00&Test/Adjacent');
+});
