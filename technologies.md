@@ -1,8 +1,9 @@
 # AEON technologies in aeon-tonics
 
-Package entries cover public operations and the other tonics they call.
-Workflow entries cover the steps in each example. SANSA.address includes
-handling address literals. Editing an AES path alone does not invoke SANSA.mutate.
+Each entry lists the technologies used by that package or workflow.
+Canonical AEON includes document reconstruction in aeon-apply. AEON profiles
+includes declarations in logs. WTC covers literals and the temporal resolver’s
+zone handling. Only the resolver performs zone resolution.
 
 ## [starter-tonic](packages/foundations/starter-tonic/)
 
@@ -19,6 +20,7 @@ handling address literals. Editing an AES path alone does not invoke SANSA.mutat
 - AES
 - SANSA.address
 - SANSA.resolve
+- WTC
 - minizer
 
 ## [minizer](packages/export/minizer/)
@@ -42,6 +44,7 @@ handling address literals. Editing an AES path alone does not invoke SANSA.mutat
 - AEON header
 - AES
 - SANSA.address
+- WTC
 - minizer
 
 ## [prettifier](packages/export/prettifier/)
@@ -57,7 +60,7 @@ handling address literals. Editing an AES path alone does not invoke SANSA.mutat
 - &ND
 - AEON
 - AEON Annotation Stream
-- AES
+- and-core
 - fmt-and-model
 
 ## [fmt-and-model](packages/document/fmt-and-model/)
@@ -72,8 +75,6 @@ handling address literals. Editing an AES path alone does not invoke SANSA.mutat
 ## [fmt-and-editor](packages/document/fmt-and-editor/)
 
 - &ND
-- AEON
-- AES
 - fmt-and-model
 
 ## [aes-diff](packages/llm-tools/aes-diff/)
@@ -110,6 +111,7 @@ handling address literals. Editing an AES path alone does not invoke SANSA.mutat
 
 - AEON
 - AEON header
+- AEON profiles
 - AES
 - TELEX
 - SANSA.address
@@ -125,6 +127,8 @@ handling address literals. Editing an AES path alone does not invoke SANSA.mutat
 
 - AEON
 - AEON header
+- AEON profiles
+- Canonical AEON
 - AES
 - aes-diff
 - minizer
@@ -133,47 +137,55 @@ handling address literals. Editing an AES path alone does not invoke SANSA.mutat
 ## [aeon-verify](packages/llm-tools/aeon-verify/)
 
 - AEON
+- AEON header
 - AES
+- aeon.ledger.keyring
 - signed-ledger
 
 ## [signed-ledger (aeon-ledger CLI)](packages/provenance/signed-ledger/)
 
 - aeon.ledger.entry
 - aeon.ledger.key
+- aeon.ledger.keyring
 
 ## [Temporal reference resolver (AEON temporal claims probe)](packages/temporal/reference-resolver/)
 
 - AEON
+- AEON profiles
+- WTC
 
 ## [apply workflow (example)](examples/apply-workflow/)
 
 - AEON
+- AEON header
 - AES
 - aeon-apply
 - aeon-edit
 - aes-diff
+- signed-ledger
 
 ## [diff-edit workflow (example)](examples/diff-edit-workflow/)
 
 - AEON
+- AEON header
 - AES
 - aeon-edit
 - aes-diff
+- signed-ledger
 
 ## [fmt-and-annotation-payload workflow (example)](examples/fmt-and-annotation-payload-workflow/)
 
 - &ND
 - AEON
 - AEON Annotation Stream
-- AES
+- and-core
 - fmt-and-annotation-payload
 - fmt-and-model
 
 ## [fmt-and-editor workflow (example)](examples/fmt-and-editor-workflow/)
 
 - &ND
-- AEON
-- AES
+- and-core
 - fmt-and-editor
 - fmt-and-model
 
@@ -182,11 +194,13 @@ handling address literals. Editing an AES path alone does not invoke SANSA.mutat
 - &ND
 - AEON
 - AES
+- and-core
 - fmt-and-model
 
 ## [guard-apply-blocked workflow (example)](examples/guard-apply-blocked-workflow/)
 
 - AEON
+- AEON header
 - AES
 - aeon-apply
 - aeon-guard
@@ -195,6 +209,7 @@ handling address literals. Editing an AES path alone does not invoke SANSA.mutat
 ## [guard-apply workflow (example)](examples/guard-apply-workflow/)
 
 - AEON
+- AEON header
 - AES
 - aeon-apply
 - aeon-guard
@@ -203,19 +218,31 @@ handling address literals. Editing an AES path alone does not invoke SANSA.mutat
 ## [guard-decide workflow (example)](examples/guard-decide-workflow/)
 
 - AEON
+- AEON header
 - AES
 - aeon-guard
 
 ## [guard workflow (example)](examples/guard-workflow/)
 
 - AEON
+- AEON header
 - AES
 - aeon-guard
 
 ## [search-graph-lint workflow (example)](examples/search-graph-lint-workflow/)
 
 - AEON
+- AEON header
 - AES
 - aeon-graph
 - aeon-lint
 - aeon-search
+
+## [WTC transport conformance (tests)](packages/temporal/reference-resolver/test/wtc-cts.mjs)
+
+- AEON
+- AEON SDK
+- AES
+- AEOS
+- TELEX
+- WTC
