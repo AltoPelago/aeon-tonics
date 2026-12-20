@@ -11,7 +11,7 @@ Create a tool that reads AEON-style annotation comments such as:
 and converts them into AES-native annotation events rather than converting them into HTML-oriented
 comment structures.
 
-This would treat comment-like markup as semantic annotation input for the AES ecosystem.
+This tool would be a consumer of AEON comments. Its vocabulary and any derived events belong to that consumer alone. Core emits structured comments separately from AES.
 
 ## Why This Matters
 
@@ -166,12 +166,11 @@ interface AnnotationPlacement {
 }
 
 interface AnnotationRecord {
-  readonly kind: AnnotationKind;
+  readonly kind: "doc" | "annotation" | "hint" | "structure" | "profile" | "instructions";
   readonly form: AnnotationForm;
   readonly raw: string;
   readonly span: Span;
   readonly target: AnnotationTarget;
-  readonly subtype?: AnnotationReservedSubtype;
   readonly placement?: AnnotationPlacement;
 }
 ```
