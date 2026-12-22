@@ -243,7 +243,10 @@ aeon-edit export-telex file.aeon --include-headers --out file.telex.aes
 Exports the current document as complete portable AES encoded in Telex.
 Headers are omitted by default. When requested, they use the
 `aeon.document.v1` projection and `header=` records rather than ordinary body
-paths.
+paths. The current v1 mapping writes a shorthand or structured `profile`
+header member as `header=$.profile`. A quoted header member named
+`"aeon:profile"` is `header=$.["aeon:profile"]`; a quoted body key with the
+same spelling is `path=$.["aeon:profile"]`.
 
 ### `attr get`
 

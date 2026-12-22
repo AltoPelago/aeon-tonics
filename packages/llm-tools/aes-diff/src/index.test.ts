@@ -35,8 +35,8 @@ test('Telex patches keep same-address header and body records independent', () =
     assert.deepEqual(compiled.errors, []);
     return exportTelex(compiled.events, { includeHeaders: true });
   };
-  const before = telex('aeon:profile="old header"\n"aeon:profile"="old body"');
-  const after = telex('aeon:profile="new header"\n"aeon:profile"="new body"');
+  const before = telex('aeon:header={"aeon:profile"="old header"}\n"aeon:profile"="old body"');
+  const after = telex('aeon:header={"aeon:profile"="new header"}\n"aeon:profile"="new body"');
   const base = parseAesTelex(before);
   const diff = diffTelex(before, after);
   assert.deepEqual(diff.diagnostics, []);
@@ -52,7 +52,7 @@ test('Telex patches keep same-address header and body records independent', () =
   const updatedBody = applyAesPatch(base.records, bodyPatch, bodyOnly);
   assert.equal(updatedBody.ok, true);
   assert.deepEqual(parseAesTelex(encodePatchedTelex(updatedBody.events, base)).records,
-    parseAesTelex(telex('aeon:profile="old header"\n"aeon:profile"="new body"')).records);
+    parseAesTelex(telex('aeon:header={"aeon:profile"="old header"}\n"aeon:profile"="new body"')).records);
 
   const headerRemoved = telex('"aeon:profile"="new body"');
   const removal = applyAesPatch(base.records, createAesPatch(diffTelex(before, headerRemoved)));
@@ -64,6 +64,14 @@ test('Telex patches keep same-address header and body records independent', () =
   assert.equal(addition.ok, true);
   assert.equal(addition.events[0]?.header, '$.["aeon:profile"]');
   assert.deepEqual(diffTelex(encodePatchedTelex(addition.events, bodyBase), after).changes, []);
+});
+
+test('Telex shorthand header and quoted body key have different revised addresses', () => {
+  const compiled = compile('aeon:profile="header"\n"aeon:profile"="body"');
+  assert.deepEqual(compiled.errors, []);
+  const source = exportTelex(compiled.events, { includeHeaders: true });
+  const records = parseAesTelex(source).records;
+  assert.deepEqual(records.map((record) => record.header ?? record.path), ['$.profile', '$.["aeon:profile"]']);
 });
 
 test('portable node tags remain value changes when metadata is excluded', () => {

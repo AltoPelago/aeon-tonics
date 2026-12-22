@@ -202,7 +202,9 @@ Telex is parsed and validated before comparison. The default profile is
 complete when the stream does not declare one. Structural identities remain
 event fields and do not participate in path identity. Datatype, generics, and
 clarifiers are compared as one datatype descriptor while remaining separately
-available in portable records.
+available in portable records. The current v1 header mapping preserves decoded
+names: `header=$.profile` and `header=$.["aeon:profile"]` address different
+header members, and `path=$.["aeon:profile"]` remains a separate body record.
 
 Apply an AES patch to AES JSON:
 
