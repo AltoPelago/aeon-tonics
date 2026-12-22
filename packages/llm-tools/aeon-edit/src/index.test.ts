@@ -339,8 +339,8 @@ test('exports complete portable Telex with headers opt-in', () => {
   assert.match(body.output?.text ?? '', /^path=\$\.\["aeon:profile"\]$/m);
   assert.doesNotMatch(body.output?.text ?? '', /^header=/m);
   assert.match(document.output?.text ?? '', /^projection=aeon\.document\.v1$/m);
-  assert.match(document.output?.text ?? '', /^header=\$\.\["aeon:mode"\]$/m);
-  assert.match(document.output?.text ?? '', /^header=\$\.\["aeon:profile"\]$/m);
+  assert.match(document.output?.text ?? '', /^header=\$\.mode$/m);
+  assert.match(document.output?.text ?? '', /^header=\$\.profile$/m);
   assert.match(document.output?.text ?? '', /^path=\$\.\["aeon:profile"\]$/m);
 });
 
