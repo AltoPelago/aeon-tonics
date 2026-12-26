@@ -192,7 +192,9 @@ Core examples:
 - `@aeon/finalize`
   Consumes AES for generic deterministic materialization.
 - `@aeon-tonics/minizer`
-  Consumes AES and emits minimized AEON text.
+  Consumes AES and emits minimized AEON text. The opt-in
+  [header and prose source API](packages/export/minizer/README.md) preserves
+  authored declarations, comments and literal spelling.
 - `@aeon-tonics/compactor`
   Consumes AEON source and emits compact AEON while preserving semantic comments
   by default.

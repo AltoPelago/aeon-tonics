@@ -103,8 +103,8 @@ function renderValue(value: Value, context: RenderContext, depth: number): strin
     case 'PointerReference':
       return `~>${formatReferencePath(value.path)}`;
     default: {
-      const exhaustive: never = value;
-      return exhaustive;
+      const unsupported: { readonly type: 'ProseLiteral' } = value;
+      throw new TypeError(unsupported.type + ' is unsupported by the historical prettifier');
     }
   }
 }
