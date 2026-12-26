@@ -8,6 +8,8 @@ import {
 } from '../../../../../aeon/implementations/typescript/packages/parser/dist/index.js';
 import { documentBindings, type TopLevelBinding } from './header-events.js';
 
+export { minimizeHeaderProse, type HeaderProseProviders } from './header-prose.js';
+
 interface NodeHead {
   readonly structuralId?: string | null | undefined;
   readonly datatype?: string | undefined;
@@ -88,8 +90,8 @@ function renderValue(value: Value): string {
     case 'PointerReference':
       return `~>${formatReferencePath(value.path)}`;
     default: {
-      const exhaustive: never = value;
-      return exhaustive;
+      const unsupported: { readonly type: 'ProseLiteral' } = value;
+      throw new TypeError(unsupported.type + ' requires minimizeHeaderProse');
     }
   }
 }

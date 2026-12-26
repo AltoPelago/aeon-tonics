@@ -161,8 +161,8 @@ function convertValue(
         ? createTypedValue(inferDatatype(value, inference), value)
         : value;
     default: {
-      const exhaustive: never = value;
-      return exhaustive;
+      const unsupported: { readonly type: 'ProseLiteral' } = value;
+      throw new TypeError(unsupported.type + ' is unsupported by the historical mode-converter');
     }
   }
 }
@@ -355,8 +355,8 @@ function inferDatatype(value: Value, inference?: InferenceContext, seenReference
     case 'PointerReference':
       return inferReferenceDatatype(value.path, inference, seenReferences) ?? 'ref';
     default: {
-      const exhaustive: never = value;
-      return exhaustive;
+      const unsupported: { readonly type: 'ProseLiteral' } = value;
+      throw new TypeError(unsupported.type + ' is unsupported by the historical mode-converter');
     }
   }
 }
@@ -470,8 +470,8 @@ function assertValueHasNoCustomDatatypes(value: Value): void {
     case 'SansaAddressLiteral':
       return;
     default: {
-      const exhaustive: never = value;
-      return exhaustive;
+      const unsupported: { readonly type: 'ProseLiteral' } = value;
+      throw new TypeError(unsupported.type + ' is unsupported by the historical mode-converter');
     }
   }
 }

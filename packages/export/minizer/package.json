@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./header-prose": {
+      "types": "./dist/header-prose.d.ts",
+      "import": "./dist/header-prose.js"
     }
   },
   "files": [
