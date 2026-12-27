@@ -1,5 +1,7 @@
 # AEON Tonics Examples
 
+See the [header and prose workflow inputs](header-prose/) for the opt-in migration.
+
 Runnable workflow fixtures for the AEON tonics workspace.
 
 For the `fmt.and` path specifically:
