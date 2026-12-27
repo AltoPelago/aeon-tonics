@@ -1,0 +1,9 @@
+:aeon = {
+  mode:symbol = |strict|
+}
+
+app:object = {
+  count:number = 1
+  status:string = "draft"
+  enabled:boolean = true
+}
