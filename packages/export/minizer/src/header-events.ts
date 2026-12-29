@@ -1,16 +1,51 @@
 import { isHeaderPath, type AssignmentEvent } from '../../../../../aeon/implementations/typescript/packages/aes/dist/index.js';
+import type { Attribute, Value } from '../../../../../aeon/implementations/typescript/packages/parser/dist/index.js';
 import { tokenize, TokenType } from '../../../../../aeon/implementations/typescript/packages/lexer/dist/index.js';
 
 // A leading header colon selects the revised grammar. A backtick marker
 // alone is ambiguous with a legacy trimtick, so never select by body text.
 export function hasRevisedHeader(source: string): boolean {
   const start = source.trimStart();
-  if (!start.startsWith('/')) return start.startsWith(':');
+  if (!start.startsWith('/') && !start.startsWith('#!')) return start.startsWith(':');
   return tokenize(source, { target: 'header-prose' }).tokens[0]?.type === TokenType.Colon;
 }
 
-export function isRevisedMode(event: AssignmentEvent): boolean {
-  return event.datatype === 'symbol' && event.value.type === 'SymbolicLiteral';
+// Native events do not always carry a grammar tag. Only use evidence that
+// cannot occur in a legacy document, never a field name or declared type.
+export function hasRevisedEvents(events: readonly AssignmentEvent[]): boolean {
+  return events.some(event => event.intrinsicDatatype || event.value.type === 'ProseLiteral' ||
+    (event.annotations && hasProseAnnotations(event.annotations)) ||
+    ((topLevelMemberKey(event) !== undefined || topLevelHeaderField(event) !== undefined) && containsProse(event.value)));
+}
+
+function hasProseAnnotations(entries: NonNullable<AssignmentEvent['annotations']>): boolean {
+  for (const entry of entries.values()) {
+    if (containsProse(entry.value) || (entry.annotations && hasProseAnnotations(entry.annotations))) return true;
+  }
+  return false;
+}
+
+function hasProseAttributes(attributes: readonly Attribute[]): boolean {
+  for (const attribute of attributes) {
+    for (const entry of attribute.entries.values()) {
+      if (containsProse(entry.value) || hasProseAttributes(entry.attributes)) return true;
+    }
+  }
+  return false;
+}
+
+// setParsed receives one tree before the compiler emits its descendant events.
+function containsProse(value: Value): boolean {
+  if ('attributes' in value && hasProseAttributes(value.attributes)) return true;
+  switch (value.type) {
+    case 'ProseLiteral': return true;
+    case 'TypedValue': return containsProse(value.value);
+    case 'ObjectNode': return value.bindings.some(b => containsProse(b.value) || hasProseAttributes(b.attributes));
+    case 'ListNode':
+    case 'TupleLiteral': return value.elements.some(containsProse);
+    case 'NodeLiteral': return value.children.some(containsProse);
+    default: return false;
+  }
 }
 
 export interface TopLevelBinding {

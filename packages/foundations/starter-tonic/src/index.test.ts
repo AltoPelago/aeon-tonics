@@ -327,3 +327,32 @@ test('headerless native prose stays distinct from legacy trimticks', () => {
   assert.deepEqual(doc.snapshot(), { body: 'Updated' });
   assert.equal(createStarterTonicFromAeon(source).getValue('body')?.type, 'StringLiteral');
 });
+
+test('keeps the authored grammar when header fields are ambiguous', () => {
+  for (const header of [':title="Hi"', ':aeon={title="Hi"}']) {
+    const doc = createStarterTonicFromAeon(header + '\nx=>` Yo`');
+    doc.set('x', '  New');
+    const replay = createStarterTonicFromAeon(exportStarterTonicAeon(doc).text);
+    assert.equal(replay.getValue('x')?.type, 'ProseLiteral');
+    assert.equal(replay.snapshot().x, 'New');
+  }
+  for (const field of ['version:kadot=^1.0', 'mode:symbol=|strict|']) {
+    const doc = createStarterTonicFromAeon('aeon:header={' + field + '}\nx=>` Yo`');
+    const replay = createStarterTonicFromAeon(exportStarterTonicAeon(doc).text);
+    assert.equal(replay.getValue('x')?.type, 'StringLiteral');
+    assert.deepEqual(replay.snapshot(), doc.snapshot());
+  }
+});
+
+test('setParsed detects prose inside headerless lists and annotations', () => {
+  const target = 'header-prose';
+  const doc = createStarterTonicFromAeon('');
+  const list = compile('x:list=[>` hi`]', { target }).events[0]!.value;
+  doc.setParsed('x', list);
+  assert.deepEqual(doc.snapshot(), { x: ['hi'] });
+  const annotated = compile('x@{note:prose=>` Hi`}=1', { target }).events;
+  const copy = createStarterTonicFromAes(annotated);
+  copy.setParsed('y', annotated[0]!.value, { annotations: annotated[0]!.annotations! });
+  assert.equal(copy.get('y')?.annotations?.get('note')?.value.type, 'ProseLiteral');
+  assert.equal(createStarterTonicFromAeon('x=>` Hi`', { target }).snapshot().x, 'Hi');
+});

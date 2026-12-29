@@ -1092,3 +1092,16 @@ test('prose retains its scalar kind through property, list and attribute writes'
   assert.ok(note?.type === 'ProseLiteral');
   assert.equal(note.value, 'Updated');
 });
+
+test('legacy custom prose attributes remain strings on mutation', () => {
+  const doc = createTitonicFromAeon('aeon:mode="strict"\nx@{p:prose=>` old`}:string="x"');
+  setTitonicAttribute(doc, ['x'], 'p', '  new');
+  const literal = getTitonicAttribute(doc, ['x'], 'p')?.value;
+  assert.ok(literal?.type === 'StringLiteral');
+  assert.equal(literal.value, '  new');
+});
+
+test('a shebang before a revised header keeps prose semantics', () => {
+  const doc = createTitonicFromAeon('#!/usr/bin/env aeon\n:mode=|strict|\nx:prose=>` Hi`');
+  assert.equal((doc.x as TitonicNativeScalar).value, 'Hi');
+});

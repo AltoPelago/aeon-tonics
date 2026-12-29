@@ -7,7 +7,7 @@ import {
   type TypeAnnotation,
   type Value,
 } from '../../../../../aeon/implementations/typescript/packages/parser/dist/index.js';
-import { documentBindings, isRevisedMode, type TopLevelBinding } from './header-events.js';
+import { documentBindings, hasRevisedEvents, type TopLevelBinding } from './header-events.js';
 
 export { minimizeHeaderProse, type HeaderProseProviders } from './header-prose.js';
 
@@ -18,6 +18,7 @@ interface NodeHead {
 }
 
 export interface MinimizeOptions {
+  readonly target?: 'header-prose' | 'legacy';
   readonly trailingNewline?: boolean;
 }
 
@@ -30,11 +31,12 @@ export function minimize(
   options: MinimizeOptions = {},
 ): MinimizeResult {
   const { header, body, structuredHeader } = documentBindings(aes);
-  const revised = header.some(({ key, event }) =>
-    (key === 'mode' && isRevisedMode(event)) ||
-    (key === 'version' && event.datatype === 'kadot') || event.value.type === 'ProseLiteral');
+  const revised = options.target === 'header-prose' || (options.target === undefined && hasRevisedEvents(aes));
+  if (options.target === 'legacy' && hasRevisedEvents(aes)) {
+    throw new TypeError('Cannot render revised events in the legacy grammar.');
+  }
   const headerKey = revised ? ':aeon' : 'aeon:header';
-  const headerLines = revised || structuredHeader
+  const headerLines = header.length > 0 && (revised || structuredHeader)
     ? [`${headerKey}={${header.map((binding) => renderMinimizedBinding(binding)).join(',')}}`]
     : header.map((binding) => renderMinimizedBinding(binding, true));
   const text = [...headerLines, ...body.map((binding) => renderMinimizedBinding(binding))].join('\n');

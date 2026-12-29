@@ -589,3 +589,10 @@ test('prose node guards ignore relocated datatype spans but still check content'
   assert.equal(applyAeonEditBatch(input, plan.operations).ok, true);
   assert.equal(applyAeonEditBatch(input.replace('Hi', 'Other'), plan.operations).ok, false);
 });
+
+test('revised node guards compare referenced prose attributes in document scope', () => {
+  const input = ':mode=|strict|\nfirst:prose=>` One`\nother:prose=>` Two`\n<panel@{owner:prose=~first}>';
+  const plan = planAeonEditSet(input, '$.panel', '<panel("after")>').value as AeonEditBatchPlan;
+  assert.equal(applyAeonEditBatch(input, plan.operations).ok, true);
+  assert.equal(applyAeonEditBatch(input.replace('~first', '~other'), plan.operations).ok, false);
+});

@@ -88,6 +88,6 @@ and native AES retain the `ProseLiteral` kind. Write a string to an existing
 prose binding with `set()` or supply `{ datatype: 'prose' }` for a new one.
 AEON export escapes the normalized text and can change the original indentation.
 
-For headerless prose, import the events from the compiler's `header-prose`
-target with `createStarterTonicFromAes`. Headerless source still uses the
-legacy trimtick grammar by default.
+For headerless prose, pass `{ target: 'header-prose' }` to
+`createStarterTonicFromAeon` or import the compiler's native prose events.
+Headerless source uses the legacy trimtick grammar by default.

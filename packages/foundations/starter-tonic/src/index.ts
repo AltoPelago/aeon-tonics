@@ -4,7 +4,7 @@ import { formatReferenceTargetPath } from '../../../../../aeon/implementations/t
 import { compile } from '../../../../../aeon/implementations/typescript/packages/core/dist/index.js';
 import { normalizeProse, type Value } from '../../../../../aeon/implementations/typescript/packages/parser/dist/index.js';
 import { minimize, type MinimizeOptions, type MinimizeResult } from '../../../export/minizer/dist/index.js';
-import { hasRevisedHeader } from '../../../export/minizer/dist/header-events.js';
+import { hasRevisedEvents, hasRevisedHeader } from '../../../export/minizer/dist/header-events.js';
 
 export interface StarterTonicBinding {
   readonly key: string;
@@ -52,15 +52,16 @@ const initialSpan = { start, end: start } as const;
 
 export class StarterTonicDocument {
   readonly #headerEvents: readonly AssignmentEvent[];
-  readonly #revised: boolean;
+  #revised: boolean;
   readonly #bindings: Map<string, BindingEvents>;
 
   constructor(
     headerEvents: readonly AssignmentEvent[] = [],
     bindingEvents: readonly AssignmentEvent[] = [],
+    revised = hasRevisedEvents(headerEvents) || hasRevisedEvents(bindingEvents),
   ) {
     this.#headerEvents = [...headerEvents];
-    this.#revised = bindingEvents.some(event => event.value.type === 'ProseLiteral');
+    this.#revised = revised;
     this.#bindings = groupBindings(bindingEvents.map((event) => withPlane(event, 'body')));
   }
 
@@ -120,12 +121,9 @@ export class StarterTonicDocument {
       ...(options.datatype !== undefined ? { datatype: options.datatype } : {}),
       ...(options.annotations !== undefined ? { annotations: options.annotations } : {}),
     });
-    const source = minimize([...this.#headerEvents, ...next.values()]).text;
-    const revised = source.startsWith(':') || (this.#headerEvents.length === 0 &&
-      (this.#revised || value.type === 'ProseLiteral'));
-    if (value.type === 'ProseLiteral' && !revised) {
-      throw new TypeError('Prose requires a revised header or a headerless document.');
-    }
+    const events = [...this.#headerEvents, ...next.values()];
+    const revised = this.#revised || (this.#headerEvents.length === 0 && hasRevisedEvents(events));
+    const source = minimize(events, { target: revised ? 'header-prose' : 'legacy' }).text;
     const result = compile(source, {
       datatypePolicy: 'allow_custom',
       ...(revised ? { target: 'header-prose' } : {}),
@@ -140,10 +138,15 @@ export class StarterTonicDocument {
       throw new Error(`Starter tonic could not compile binding ${JSON.stringify(key)}.`);
     }
     this.#bindings.set(key, replacement);
+    this.#revised = revised;
   }
 
   delete(key: string): boolean {
     return this.#bindings.delete(key);
+  }
+
+  exportAeon(options: MinimizeOptions = {}): MinimizeResult {
+    return minimize(this.exportAes(), { target: this.#revised ? 'header-prose' : 'legacy', ...options });
   }
 
   exportAes(): readonly AssignmentEvent[] {
@@ -156,10 +159,11 @@ export class StarterTonicDocument {
   }
 }
 
-export function createStarterTonicFromAeon(input: string): StarterTonicDocument {
+export function createStarterTonicFromAeon(input: string, options: Pick<MinimizeOptions, 'target'> = {}): StarterTonicDocument {
+  const revised = options.target === 'header-prose' || (options.target === undefined && hasRevisedHeader(input));
   const compileResult = compile(input, {
     datatypePolicy: 'allow_custom',
-    ...(hasRevisedHeader(input) ? { target: 'header-prose' } : {}),
+    ...(revised ? { target: 'header-prose' } : {}),
   });
 
   if (compileResult.errors.length > 0) {
@@ -168,12 +172,17 @@ export function createStarterTonicFromAeon(input: string): StarterTonicDocument 
     );
   }
 
-  return createStarterTonicFromAes(compileResult.events);
+  const { header, body } = partitionEvents(compileResult.events);
+  return new StarterTonicDocument(header, body, revised);
 }
 
-export function createStarterTonicFromAes(aes: readonly AssignmentEvent[]): StarterTonicDocument {
+export function createStarterTonicFromAes(
+  aes: readonly AssignmentEvent[],
+  options: Pick<MinimizeOptions, 'target'> = {},
+): StarterTonicDocument {
   const { header, body } = partitionEvents(aes);
-  return new StarterTonicDocument(header, body);
+  const revised = options.target === 'header-prose' || (options.target === undefined && hasRevisedEvents(aes));
+  return new StarterTonicDocument(header, body, revised);
 }
 
 export function exportStarterTonicAes(document: StarterTonicDocument): readonly AssignmentEvent[] {
@@ -184,7 +193,7 @@ export function exportStarterTonicAeon(
   document: StarterTonicDocument,
   options: MinimizeOptions = {},
 ): MinimizeResult {
-  return minimize(document.exportAes(), options);
+  return document.exportAeon(options);
 }
 
 function toBindingView(event: AssignmentEvent): StarterTonicBinding {

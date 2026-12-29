@@ -21,9 +21,10 @@ import {
   type SansaSelector,
 } from '@altopelago/sansa';
 import { minimize, renderProse } from '../../../export/minizer/dist/index.js';
-import { hasRevisedHeader, isRevisedMode, topLevelHeaderField, topLevelMemberKey } from '../../../export/minizer/dist/header-events.js';
+import { hasRevisedHeader, hasRevisedEvents, topLevelHeaderField, topLevelMemberKey } from '../../../export/minizer/dist/header-events.js';
 
 export interface TitonicCreateOptions {
+  readonly target?: 'header-prose' | 'legacy';
   readonly requireStrictMode?: boolean;
   readonly maxAttributeDepth?: number;
 }
@@ -436,7 +437,7 @@ export function createTitonicFromAeon(
   input: string,
   options: TitonicCreateOptions = {},
 ): TitonicObject {
-  const revised = hasRevisedHeader(input);
+  const revised = options.target === 'header-prose' || (options.target === undefined && hasRevisedHeader(input));
   const compileResult = compile(input, {
     datatypePolicy: 'allow_custom',
     ...(revised ? { target: 'header-prose' } : {}),
@@ -459,6 +460,7 @@ export function createTitonicFromAeon(
 
   return createTitonicFromAes(compileResult.events, {
     ...options,
+    target: revised ? 'header-prose' : 'legacy',
     requireStrictMode: false,
   });
 }
@@ -469,10 +471,11 @@ export function createTitonicFromAes(
 ): TitonicObject {
   const inferLegacyHeader = !aes.some((event) => isHeaderPath(event.path));
   const headerEvents = aes.filter((event) => isHeaderEvent(event, inferLegacyHeader));
+  const revised = options.target === 'header-prose' || (options.target === undefined && hasRevisedEvents(aes));
   const strictMode = headerEvents.some(
     (event) =>
       topLevelHeaderField(event, inferLegacyHeader) === 'mode' &&
-      (event.value.type === 'StringLiteral' || (event.value.type === 'SymbolicLiteral' && isRevisedMode(event))) &&
+      event.value.type === (revised ? 'SymbolicLiteral' : 'StringLiteral') &&
       event.value.value === 'strict',
   );
 
@@ -494,7 +497,7 @@ export function createTitonicFromAes(
     root.properties.set(event.key, node);
   }
 
-  return createController(root, headerEvents, strictMode).proxyFor(root) as TitonicObject;
+  return createController(root, headerEvents, strictMode, revised).proxyFor(root) as TitonicObject;
 }
 
 export function isTitonic(value: unknown): value is TitonicObject {
@@ -515,6 +518,7 @@ export function exportTitonicAeon(
   options: TitonicExportAeonOptions = {},
 ): string {
   return minimize(exportTitonicAes(value), {
+    target: usesProseGrammar(value) ? 'header-prose' : 'legacy',
     trailingNewline: options.trailingNewline ?? true,
   }).text;
 }
@@ -819,7 +823,7 @@ export function setTitonicAttribute(
     inferDatatypeForListItems: false,
     strictMode: controller.strictMode,
   });
-  const effective = preserveAttributeEntryMetadata(next, existing, options.datatype);
+  const effective = preserveAttributeEntryMetadata(next, existing, options.datatype, controller.revised);
   const annotations = new Map(node.annotations ?? []);
   annotations.set(key, nodeToAttributeEntry(effective));
   node.annotations = annotations;
@@ -873,7 +877,7 @@ export function setTitonicAttributeAnnotation(
   });
   const nestedAnnotations = new Map(parent.annotations ?? []);
   const existing = nestedAnnotations.get(annotationKey);
-  const effective = preserveAttributeEntryMetadata(next, existing, options.datatype);
+  const effective = preserveAttributeEntryMetadata(next, existing, options.datatype, controller.revised);
   nestedAnnotations.set(annotationKey, nodeToAttributeEntry(effective));
   annotations.set(key, {
     ...parent,
@@ -963,7 +967,7 @@ export function setTitonicNodeAttribute(
     inferDatatypeForListItems: false,
     strictMode: controller.strictMode,
   });
-  const effective = preserveAttributeEntryMetadata(next, existing, options.datatype);
+  const effective = preserveAttributeEntryMetadata(next, existing, options.datatype, controller.revised);
   const annotations = new Map(element.headAnnotations ?? []);
   annotations.set(key, nodeToAttributeEntry(effective));
   element.headAnnotations = annotations;
@@ -1022,7 +1026,7 @@ export function setTitonicNodeAttributeAnnotation(
   });
   const nestedAnnotations = new Map(parent.annotations ?? []);
   const existing = nestedAnnotations.get(annotationKey);
-  const effective = preserveAttributeEntryMetadata(next, existing, options.datatype);
+  const effective = preserveAttributeEntryMetadata(next, existing, options.datatype, controller.revised);
   nestedAnnotations.set(annotationKey, nodeToAttributeEntry(effective));
   annotations.set(key, {
     ...parent,
@@ -1447,12 +1451,13 @@ function createController(
   root: ObjectNode,
   headerEvents: readonly HeaderEvent[],
   strictMode: boolean,
+  revised: boolean,
 ): TitonicController {
   const controller: TitonicController = {
     root,
     headerEvents,
     strictMode,
-    revised: headerEvents.some(event => topLevelHeaderField(event) === 'mode' && isRevisedMode(event)),
+    revised,
     proxyFor(node: TitonicNode): TitonicValue {
       if (node.kind === 'scalar') {
         return node.value;
@@ -2578,9 +2583,10 @@ function preserveAttributeEntryMetadata(
   node: TitonicNode,
   existing: AttributeEntry | undefined,
   nextDatatype: string | undefined,
+  revised: boolean,
 ): TitonicNode {
   const datatype = nextDatatype ?? existing?.datatype ?? node.declaredDatatype;
-  if (datatype === 'prose' || (nextDatatype === undefined && existing?.value.type === 'ProseLiteral')) {
+  if (revised && (datatype === 'prose' || (nextDatatype === undefined && existing?.value.type === 'ProseLiteral'))) {
     if (node.kind !== 'scalar') throw new TypeError('Expected a prose attribute.');
     if (typeof node.value === 'string') node = createScalarNode('prose', titonicProse(node.value), {});
     else if (node.scalarType !== 'prose') throw new TypeError('Expected a prose attribute.');

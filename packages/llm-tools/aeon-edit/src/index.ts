@@ -37,9 +37,12 @@ import {
   DatatypeLiteralMismatchError,
   ReferenceValidationError,
   formatPath,
+  emitEvents,
+  resolvePaths,
   type AttributeEntry,
 } from '../../../../../aeon/implementations/typescript/packages/aes/dist/index.js';
-import type { Attribute, Value } from '../../../../../aeon/implementations/typescript/packages/parser/dist/index.js';
+import { tokenize } from '../../../../../aeon/implementations/typescript/packages/lexer/dist/index.js';
+import { parse, type Attribute, type Value } from '../../../../../aeon/implementations/typescript/packages/parser/dist/index.js';
 import {
   compile,
   exportTelex,
@@ -1346,16 +1349,28 @@ function parseAeonExpectationSnippet(revised: boolean, snippet: string): Titonic
   const trimmed = snippet.trim();
   const isNode = trimmed.startsWith('<');
   const valueSource = isNode ? trimmed : `__value__:${inferSnippetDatatype(trimmed, revised)} = ${trimmed}`;
-  const compiled = compile(`${snippetHeader(revised)}\n${valueSource}`, {
+  const source = `${snippetHeader(revised)}\n${valueSource}`;
+  const compiled = compile(source, {
     datatypePolicy: 'allow_custom',
     maxAttributeDepth: DEFAULT_MAX_ATTRIBUTE_DEPTH,
     ...(revised ? { target: 'header-prose' } : { recovery: true }),
   });
+  let events = compiled.events;
   if (compiled.errors.length > 0) {
+    // Revised Core returns no partial events. Rebuild only the comparison
+    // tree for out-of-scope references, never an executable edit payload.
+    if (revised && compiled.errors.every(error => error instanceof ReferenceValidationError)) {
+      const target = 'header-prose';
+      const tokens = tokenize(source, { target });
+      const parsed = parse(tokens.tokens, { target, maxAttributeDepth: DEFAULT_MAX_ATTRIBUTE_DEPTH });
+      if (!tokens.errors.length && !parsed.errors.length && parsed.document) {
+        events = emitEvents(resolvePaths(parsed.document, { indexedPaths: true })).events;
+      }
+    }
     // A standalone snippet changes the scope of references. Compare intrinsic
     // attribute references with the corresponding, validated live metadata.
     const referencePaths = new Set<string>();
-    for (const event of compiled.events) {
+    for (const event of events) {
       if (event.sourcePlane !== 'header' && event.value.type === 'NodeLiteral') {
         collectAttributeReferencePaths(event.value.attributes, formatPath(event.path), referencePaths);
       }
@@ -1372,7 +1387,7 @@ function parseAeonExpectationSnippet(revised: boolean, snippet: string): Titonic
       throw new Error(`Invalid AEON value guard: ${errors.map((error) => `${error.code}: ${error.message}`).join('\n')}`);
     }
   }
-  const document = createTitonicFromAes(compiled.events);
+  const document = createTitonicFromAes(events);
   const keys = Object.keys(document);
   if (keys.length !== 1 || (!isNode && keys[0] !== '__value__')) {
     throw new Error('Expected one AEON value in the guard.');
