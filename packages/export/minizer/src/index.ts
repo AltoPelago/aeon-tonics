@@ -1,12 +1,13 @@
 import { buildAnnotations, type AssignmentEvent, type AttributeEntry } from '../../../../../aeon/implementations/typescript/packages/aes/dist/index.js';
 import {
   formatClarifierValue,
+  isValidProse,
   type Attribute,
   type ReferencePathSegment,
   type TypeAnnotation,
   type Value,
 } from '../../../../../aeon/implementations/typescript/packages/parser/dist/index.js';
-import { documentBindings, type TopLevelBinding } from './header-events.js';
+import { documentBindings, hasRevisedEvents, type TopLevelBinding } from './header-events.js';
 
 export { minimizeHeaderProse, type HeaderProseProviders } from './header-prose.js';
 
@@ -17,6 +18,7 @@ interface NodeHead {
 }
 
 export interface MinimizeOptions {
+  readonly target?: 'header-prose' | 'legacy';
   readonly trailingNewline?: boolean;
 }
 
@@ -29,8 +31,10 @@ export function minimize(
   options: MinimizeOptions = {},
 ): MinimizeResult {
   const { header, body, structuredHeader } = documentBindings(aes);
-  const headerLines = structuredHeader
-    ? [`aeon:header={${header.map((binding) => renderMinimizedBinding(binding)).join(',')}}`]
+  const revised = hasRevisedEvents(aes, options.target);
+  const headerKey = revised ? ':aeon' : 'aeon:header';
+  const headerLines = header.length > 0 && (revised || structuredHeader)
+    ? [`${headerKey}={${header.map((binding) => renderMinimizedBinding(binding)).join(',')}}`]
     : header.map((binding) => renderMinimizedBinding(binding, true));
   const text = [...headerLines, ...body.map((binding) => renderMinimizedBinding(binding))].join('\n');
 
@@ -59,6 +63,8 @@ function renderValue(value: Value): string {
         return renderNode(value.value, value.value.tag, head);
       }
       return `${renderStructuralIdentity(value.structuralId)}${renderAttributes(value.attributes)}${formatDatatype(value.datatype)}=${renderValue(value.value)}`;
+    case 'ProseLiteral':
+      return renderProse(value.value);
     case 'StringLiteral':
       return value.trimticks ? '>' + formatString(value.trimticks.rawValue, '`') : formatString(value.value);
     case 'NumberLiteral':
@@ -90,8 +96,8 @@ function renderValue(value: Value): string {
     case 'PointerReference':
       return `~>${formatReferencePath(value.path)}`;
     default: {
-      const unsupported: { readonly type: 'ProseLiteral' } = value;
-      throw new TypeError(unsupported.type + ' requires minimizeHeaderProse');
+      const exhaustive: never = value;
+      return exhaustive;
     }
   }
 }
@@ -276,6 +282,12 @@ function renderStructuralIdentity(structuralId: string | null | undefined): stri
 function formatBindingKey(key: string, datatype: string): string {
   // An adjacent aeon: is lexed as a header namespace.
   return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key) && (key !== 'aeon' || datatype === '') ? key : formatString(key);
+}
+
+// Native AES carries decoded, normalized text. Escape it exactly once for AEON.
+export function renderProse(value: string): string {
+  if (!isValidProse(value)) throw new TypeError('Expected a normalized prose value.');
+  return '>' + formatString(value, '`');
 }
 
 function formatString(value: string, delimiter: '"' | '`' = '"'): string {

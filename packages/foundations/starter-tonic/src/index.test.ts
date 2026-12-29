@@ -302,3 +302,71 @@ for (const field of ['"true"="value"', 'yes="yes"', 'envelope={nested=1}']) {
     assert.deepEqual(replay.events.map((event) => event.sourcePlane), expected.events.map((event) => event.sourcePlane));
   });
 }
+
+test('native prose snapshots contain normalized text and survive writes and export', () => {
+  const { events, errors } = compile(':mode=|strict|\nbody@{note:prose=>` Hi`}:prose=>`  One\r\n    Two`\nitems:list=[>` A`]', {
+    target: 'header-prose',
+  });
+  assert.deepEqual(errors, []);
+  const doc = createStarterTonicFromAes(events);
+  assert.deepEqual(doc.snapshot(), { body: 'One\n  Two', items: ['A'] });
+  doc.set('count', 2, { datatype: 'number' });
+  doc.set('body', '  New `line`\\\r\n    next');
+  doc.setParsed('copy', doc.getValue('body')!, { datatype: 'prose' });
+  const replay = createStarterTonicFromAeon(exportStarterTonicAeon(doc).text);
+  assert.deepEqual(replay.snapshot(), { body: 'New `line`\\\n  next', copy: 'New `line`\\\n  next', items: ['A'], count: 2 });
+  assert.equal(replay.get('body')?.annotations?.get('note')?.value.type, 'ProseLiteral');
+  assert.equal(exportStarterTonicAes(replay).find(event => event.key === 'copy')?.value.type, 'ProseLiteral');
+});
+
+test('headerless native prose stays distinct from legacy trimticks', () => {
+  const source = 'body=>` Hello`';
+  const doc = createStarterTonicFromAes(compile(source, { target: 'header-prose' }).events);
+  doc.set('body', '  Updated');
+  assert.equal(doc.getValue('body')?.type, 'ProseLiteral');
+  assert.deepEqual(doc.snapshot(), { body: 'Updated' });
+  assert.equal(createStarterTonicFromAeon(source).getValue('body')?.type, 'StringLiteral');
+});
+
+test('keeps the authored grammar when header fields are ambiguous', () => {
+  for (const header of [':title="Hi"', ':aeon={title="Hi"}']) {
+    const doc = createStarterTonicFromAeon(header + '\nx=>` Yo`');
+    doc.set('x', '  New');
+    const replay = createStarterTonicFromAeon(exportStarterTonicAeon(doc).text);
+    assert.equal(replay.getValue('x')?.type, 'ProseLiteral');
+    assert.equal(replay.snapshot().x, 'New');
+  }
+  for (const field of ['version:kadot=^1.0', 'mode:symbol=|strict|']) {
+    const doc = createStarterTonicFromAeon('aeon:header={' + field + '}\nx=>` Yo`');
+    const replay = createStarterTonicFromAeon(exportStarterTonicAeon(doc).text);
+    assert.equal(replay.getValue('x')?.type, 'StringLiteral');
+    assert.deepEqual(replay.snapshot(), doc.snapshot());
+  }
+});
+
+test('setParsed detects prose inside headerless lists and annotations', () => {
+  const target = 'header-prose';
+  const doc = createStarterTonicFromAeon('');
+  const list = compile('x:list=[>` hi`]', { target }).events[0]!.value;
+  doc.setParsed('x', list);
+  assert.deepEqual(doc.snapshot(), { x: ['hi'] });
+  const annotated = compile('x@{note:prose=>` Hi`}=1', { target }).events;
+  const copy = createStarterTonicFromAes(annotated);
+  copy.setParsed('y', annotated[0]!.value, { annotations: annotated[0]!.annotations! });
+  assert.equal(copy.get('y')?.annotations?.get('note')?.value.type, 'ProseLiteral');
+  assert.equal(createStarterTonicFromAeon('x=>` Hi`', { target }).snapshot().x, 'Hi');
+});
+
+test('rejects mixing trimticks and prose before changing headerless bindings', () => {
+  for (const input of ['x=>` old`', 'x=[>` old`]', 'x@{note=>` old`}=1']) {
+    const doc = createStarterTonicFromAeon(input);
+    const before = exportStarterTonicAes(doc);
+    assert.throws(() => doc.set('y', 'new', { datatype: 'prose' }), /trimticks/);
+    assert.deepEqual(exportStarterTonicAes(doc), before);
+  }
+  const doc = createStarterTonicFromAeon('x=>` old`');
+  doc.set('x', doc.snapshot().x);
+  doc.set('y', 'new', { datatype: 'prose' });
+  const replay = createStarterTonicFromAeon(doc.exportAeon().text, { target: 'header-prose' });
+  assert.deepEqual(replay.snapshot(), { x: ' old', y: 'new' });
+});

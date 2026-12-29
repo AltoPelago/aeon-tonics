@@ -1,6 +1,7 @@
 import {
   createTitonicFromAeon,
   createTitonicFromAes,
+  usesProseGrammar,
   exportTitonicAeon,
   exportTitonicAes,
   getTitonicAttribute,
@@ -28,7 +29,7 @@ import {
   type TitonicPathSegment,
   type TitonicValue,
 } from '../../../foundations/titonic/dist/index.js';
-import { renderAnnotations } from '../../../export/minizer/dist/index.js';
+import { renderAnnotations, renderProse } from '../../../export/minizer/dist/index.js';
 import { compactAeon, type CompactCommentMode } from '../../../export/compactor/dist/index.js';
 import { convertAeonMode, type AeonModeConversionTarget } from '../../../export/mode-converter/dist/index.js';
 import { prettifyAeon } from '../../../export/prettifier/dist/index.js';
@@ -36,9 +37,12 @@ import {
   DatatypeLiteralMismatchError,
   ReferenceValidationError,
   formatPath,
+  emitEvents,
+  resolvePaths,
   type AttributeEntry,
 } from '../../../../../aeon/implementations/typescript/packages/aes/dist/index.js';
-import type { Attribute, Value } from '../../../../../aeon/implementations/typescript/packages/parser/dist/index.js';
+import { tokenize } from '../../../../../aeon/implementations/typescript/packages/lexer/dist/index.js';
+import { parse, type Attribute, type Value } from '../../../../../aeon/implementations/typescript/packages/parser/dist/index.js';
 import {
   compile,
   exportTelex,
@@ -210,7 +214,7 @@ export function getAeonEditValue(source: string, path: string): AeonEditResult {
 
 export function setAeonEditValue(source: string, path: string, valueSnippet: string): AeonEditResult {
   const document = loadAeonDocument(source);
-  setTitonicValue(document, resolveAeonEditMutationPath(document, path), parseAeonValueSnippet(valueSnippet));
+  setTitonicValue(document, resolveAeonEditMutationPath(document, path), parseAeonValueSnippet(document, valueSnippet));
   return {
     ok: true,
     command: 'set',
@@ -244,7 +248,7 @@ export function appendAeonEditValue(source: string, path: string, valueSnippet: 
   if (!Array.isArray(list)) {
     throw new Error(`Append target must be a list: ${path}`);
   }
-  list.push(parseAeonValueSnippet(valueSnippet));
+  list.push(parseAeonValueSnippet(document, valueSnippet));
   return {
     ok: true,
     command: 'append',
@@ -269,7 +273,7 @@ export function insertAeonEditValue(source: string, path: string, valueSnippet: 
   if (!Array.isArray(parent)) {
     throw new Error(`Insert parent must be a list: ${path}`);
   }
-  parent.splice(leaf, 0, parseAeonValueSnippet(valueSnippet));
+  parent.splice(leaf, 0, parseAeonValueSnippet(document, valueSnippet));
   return {
     ok: true,
     command: 'insert',
@@ -302,7 +306,10 @@ export function exportAeonEditTelex(source: string, includeHeaders = false): Aeo
     command: 'export-telex',
     output: {
       format: 'telex',
-      text: exportTelex(exportTitonicAes(document), { includeHeaders }),
+      text: exportTelex(exportTitonicAes(document), {
+        includeHeaders,
+        ...(usesProseGrammar(document) ? { target: 'header-prose' } : {}),
+      }),
     },
   };
 }
@@ -569,7 +576,7 @@ export function getAeonEditAttribute(source: string, path: string, key: string):
 
 export function setAeonEditAttribute(source: string, path: string, key: string, valueSnippet: string): AeonEditResult {
   const document = loadAeonDocument(source);
-  setTitonicAttribute(document, resolveAeonEditValuePath(document, path), key, parseAeonValueSnippet(valueSnippet));
+  setTitonicAttribute(document, resolveAeonEditValuePath(document, path), key, parseAeonValueSnippet(document, valueSnippet));
   return {
     ok: true,
     command: 'attr set',
@@ -624,7 +631,7 @@ export function setAeonEditAttributeAnnotation(
   valueSnippet: string,
 ): AeonEditResult {
   const document = loadAeonDocument(source);
-  setTitonicAttributeAnnotation(document, resolveAeonEditValuePath(document, path), key, annotationKey, parseAeonValueSnippet(valueSnippet));
+  setTitonicAttributeAnnotation(document, resolveAeonEditValuePath(document, path), key, annotationKey, parseAeonValueSnippet(document, valueSnippet));
   return {
     ok: true,
     command: 'attr-annotation set',
@@ -676,7 +683,7 @@ export function getAeonEditNodeAttribute(source: string, path: string, key: stri
 export function setAeonEditNodeAttribute(source: string, path: string, key: string, valueSnippet: string): AeonEditResult {
   const document = loadAeonDocument(source);
   const element = getAeonEditElementAtPath(document, path);
-  setTitonicNodeAttribute(element, key, parseAeonValueSnippet(valueSnippet));
+  setTitonicNodeAttribute(element, key, parseAeonValueSnippet(document, valueSnippet));
   return {
     ok: true,
     command: 'node-attr set',
@@ -734,7 +741,7 @@ export function setAeonEditNodeAttributeAnnotation(
 ): AeonEditResult {
   const document = loadAeonDocument(source);
   const element = getAeonEditElementAtPath(document, path);
-  setTitonicNodeAttributeAnnotation(element, key, annotationKey, parseAeonValueSnippet(valueSnippet));
+  setTitonicNodeAttributeAnnotation(element, key, annotationKey, parseAeonValueSnippet(document, valueSnippet));
   return {
     ok: true,
     command: 'node-attr-annotation set',
@@ -851,7 +858,7 @@ function preflightBindingAttributeOperation(
   }
   const attributes = getTitonicAttributes(document, resolveAeonEditValuePath(document, operation.path));
   const attribute = attributes?.get(operation.key);
-  const attributeGuardDiagnostics = preflightAttributeExpectation(attribute, operation, index);
+  const attributeGuardDiagnostics = preflightAttributeExpectation(document, attribute, operation, index);
   if (attributeGuardDiagnostics.length > 0) {
     return attributeGuardDiagnostics;
   }
@@ -864,7 +871,7 @@ function preflightBindingAttributeOperation(
   if (!attribute) {
     return [batchDiagnostic('error', 'ATTRIBUTE_NOT_FOUND', index, operation, `Binding attribute does not exist: ${operation.key}`)];
   }
-  const annotationGuardDiagnostics = preflightAnnotationExpectation(attribute.annotations?.get(operation.annotationKey), operation, index);
+  const annotationGuardDiagnostics = preflightAnnotationExpectation(document, attribute.annotations?.get(operation.annotationKey), operation, index);
   if (annotationGuardDiagnostics.length > 0) {
     return annotationGuardDiagnostics;
   }
@@ -894,7 +901,7 @@ function preflightNodeAttributeOperation(
     return [batchDiagnostic('error', 'TARGET_NOT_NODE', index, operation, `Path does not resolve to a node: ${operation.path}`)];
   }
   const attribute = getTitonicNodeAttribute(value, operation.key);
-  const attributeGuardDiagnostics = preflightAttributeExpectation(attribute, operation, index);
+  const attributeGuardDiagnostics = preflightAttributeExpectation(document, attribute, operation, index);
   if (attributeGuardDiagnostics.length > 0) {
     return attributeGuardDiagnostics;
   }
@@ -907,7 +914,7 @@ function preflightNodeAttributeOperation(
   if (!attribute) {
     return [batchDiagnostic('error', 'NODE_ATTRIBUTE_NOT_FOUND', index, operation, `Node attribute does not exist: ${operation.key}`)];
   }
-  const annotationGuardDiagnostics = preflightAnnotationExpectation(attribute.annotations?.get(operation.annotationKey), operation, index);
+  const annotationGuardDiagnostics = preflightAnnotationExpectation(document, attribute.annotations?.get(operation.annotationKey), operation, index);
   if (annotationGuardDiagnostics.length > 0) {
     return annotationGuardDiagnostics;
   }
@@ -935,12 +942,13 @@ function preflightValueExpectation(
   if (!current.exists) {
     return [];
   }
-  return titonicValuesEqual(current.value, parseAeonExpectationSnippet(operation.expect))
+  return titonicValuesEqual(current.value, parseAeonExpectationSnippet(usesProseGrammar(document), operation.expect))
     ? []
     : [batchDiagnostic('error', 'EXPECTATION_MISMATCH', index, operation, `Expected path value did not match: ${operation.path}`)];
 }
 
 function preflightAttributeExpectation(
+  document: TitonicObject,
   attribute: AttributeEntry | undefined,
   operation: Extract<AeonEditBatchOperation, { readonly key: string }>,
   index: number,
@@ -948,12 +956,13 @@ function preflightAttributeExpectation(
   if (!('expectAttribute' in operation) || !operation.expectAttribute || !attribute) {
     return [];
   }
-  return attributeEntriesEqual(attribute, parseAeonAttributeEntrySnippet(operation.expectAttribute))
+  return attributeEntriesEqual(attribute, parseAeonAttributeEntrySnippet(usesProseGrammar(document), operation.expectAttribute))
     ? []
     : [batchDiagnostic('error', 'EXPECTATION_MISMATCH', index, operation, `Expected attribute value did not match: ${operation.key}`)];
 }
 
 function preflightAnnotationExpectation(
+  document: TitonicObject,
   annotation: AttributeEntry | undefined,
   operation: Extract<AeonEditBatchOperation, { readonly annotationKey: string }>,
   index: number,
@@ -961,7 +970,7 @@ function preflightAnnotationExpectation(
   if (!('expectAnnotation' in operation) || !operation.expectAnnotation || !annotation) {
     return [];
   }
-  return attributeEntriesEqual(annotation, parseAeonAttributeEntrySnippet(operation.expectAnnotation))
+  return attributeEntriesEqual(annotation, parseAeonAttributeEntrySnippet(usesProseGrammar(document), operation.expectAnnotation))
     ? []
     : [batchDiagnostic('error', 'EXPECTATION_MISMATCH', index, operation, `Expected annotation value did not match: ${operation.annotationKey}`)];
 }
@@ -1016,7 +1025,7 @@ function applyAeonEditBatchOperation(
 ): AeonEditBatchOperationResult {
   switch (operation.command) {
     case 'set':
-      setTitonicValue(document, resolveAeonEditMutationPath(document, operation.path), parseAeonValueSnippet(operation.value));
+      setTitonicValue(document, resolveAeonEditMutationPath(document, operation.path), parseAeonValueSnippet(document, operation.value));
       return batchOperationResult(index, operation, true);
     case 'delete':
       if (!pathExists(document, operation.path)) {
@@ -1028,7 +1037,7 @@ function applyAeonEditBatchOperation(
       if (!Array.isArray(list)) {
         throw new Error(`Batch operation ${index} append target must be a list: ${operation.path}`);
       }
-      list.push(parseAeonValueSnippet(operation.value));
+      list.push(parseAeonValueSnippet(document, operation.value));
       return batchOperationResult(index, operation, true);
     }
     case 'insert': {
@@ -1041,11 +1050,11 @@ function applyAeonEditBatchOperation(
       if (!Array.isArray(parent)) {
         throw new Error(`Batch operation ${index} insert parent must be a list: ${operation.path}`);
       }
-      parent.splice(leaf, 0, parseAeonValueSnippet(operation.value));
+      parent.splice(leaf, 0, parseAeonValueSnippet(document, operation.value));
       return batchOperationResult(index, operation, true);
     }
     case 'attr.set':
-      setTitonicAttribute(document, resolveAeonEditValuePath(document, operation.path), operation.key, parseAeonValueSnippet(operation.value));
+      setTitonicAttribute(document, resolveAeonEditValuePath(document, operation.path), operation.key, parseAeonValueSnippet(document, operation.value));
       return batchOperationResult(index, operation, true);
     case 'attr.delete':
       if (!getTitonicAttributes(document, resolveAeonEditValuePath(document, operation.path))?.has(operation.key)) {
@@ -1058,7 +1067,7 @@ function applyAeonEditBatchOperation(
         resolveAeonEditValuePath(document, operation.path),
         operation.key,
         operation.annotationKey,
-        parseAeonValueSnippet(operation.value),
+        parseAeonValueSnippet(document, operation.value),
       );
       return batchOperationResult(index, operation, true);
     case 'attr-annotation.delete':
@@ -1071,7 +1080,7 @@ function applyAeonEditBatchOperation(
         deleteTitonicAttributeAnnotation(document, resolveAeonEditValuePath(document, operation.path), operation.key, operation.annotationKey),
       );
     case 'node-attr.set':
-      setTitonicNodeAttribute(getAeonEditElementAtPath(document, operation.path), operation.key, parseAeonValueSnippet(operation.value));
+      setTitonicNodeAttribute(getAeonEditElementAtPath(document, operation.path), operation.key, parseAeonValueSnippet(document, operation.value));
       return batchOperationResult(index, operation, true);
     case 'node-attr.delete':
       if (!getTitonicNodeAttribute(getAeonEditElementAtPath(document, operation.path), operation.key)) {
@@ -1083,7 +1092,7 @@ function applyAeonEditBatchOperation(
         getAeonEditElementAtPath(document, operation.path),
         operation.key,
         operation.annotationKey,
-        parseAeonValueSnippet(operation.value),
+        parseAeonValueSnippet(document, operation.value),
       );
       return batchOperationResult(index, operation, true);
     case 'node-attr-annotation.delete':
@@ -1317,34 +1326,51 @@ function appendPathMember(path: string, key: string): string {
   return `${path}.[${JSON.stringify(key)}]`;
 }
 
-function parseAeonValueSnippet(snippet: string): TitonicValue {
+function snippetHeader(revised: boolean): string {
+  return revised ? ':mode=|strict|' : 'aeon:mode = "strict"';
+}
+
+function parseAeonValueSnippet(owner: TitonicObject, snippet: string): TitonicValue {
+  const revised = usesProseGrammar(owner);
   const trimmed = snippet.trim();
   if (trimmed.startsWith('<')) {
-    const document = createTitonicFromAeon(`aeon:mode = "strict"\n${trimmed}`);
+    const document = createTitonicFromAeon(`${snippetHeader(revised)}\n${trimmed}`);
     const keys = Object.keys(document);
     const value = keys.length === 1 ? getTitonicValue(document, [keys[0]!]) : undefined;
     if (!isTitonicElement(value)) throw new Error('Expected one intrinsic AEON node.');
     return value;
   }
-  const datatype = inferSnippetDatatype(trimmed);
-  const document = createTitonicFromAeon(`aeon:mode = "strict"\n__value__:${datatype} = ${trimmed}`);
+  const datatype = inferSnippetDatatype(trimmed, revised);
+  const document = createTitonicFromAeon(`${snippetHeader(revised)}\n__value__:${datatype} = ${trimmed}`);
   return getTitonicValue(document, ['__value__']);
 }
 
-function parseAeonExpectationSnippet(snippet: string): TitonicValue {
+function parseAeonExpectationSnippet(revised: boolean, snippet: string): TitonicValue {
   const trimmed = snippet.trim();
   const isNode = trimmed.startsWith('<');
-  const valueSource = isNode ? trimmed : `__value__:${inferSnippetDatatype(trimmed)} = ${trimmed}`;
-  const compiled = compile(`aeon:mode = "strict"\n${valueSource}`, {
+  const valueSource = isNode ? trimmed : `__value__:${inferSnippetDatatype(trimmed, revised)} = ${trimmed}`;
+  const source = `${snippetHeader(revised)}\n${valueSource}`;
+  const compiled = compile(source, {
     datatypePolicy: 'allow_custom',
     maxAttributeDepth: DEFAULT_MAX_ATTRIBUTE_DEPTH,
-    recovery: true,
+    ...(revised ? { target: 'header-prose' } : { recovery: true }),
   });
+  let events = compiled.events;
   if (compiled.errors.length > 0) {
+    // Revised Core returns no partial events. Rebuild only the comparison
+    // tree for out-of-scope references, never an executable edit payload.
+    if (revised && compiled.errors.every(error => error instanceof ReferenceValidationError)) {
+      const target = 'header-prose';
+      const tokens = tokenize(source, { target });
+      const parsed = parse(tokens.tokens, { target, maxAttributeDepth: DEFAULT_MAX_ATTRIBUTE_DEPTH });
+      if (!tokens.errors.length && !parsed.errors.length && parsed.document) {
+        events = emitEvents(resolvePaths(parsed.document, { indexedPaths: true })).events;
+      }
+    }
     // A standalone snippet changes the scope of references. Compare intrinsic
     // attribute references with the corresponding, validated live metadata.
     const referencePaths = new Set<string>();
-    for (const event of compiled.events) {
+    for (const event of events) {
       if (event.sourcePlane !== 'header' && event.value.type === 'NodeLiteral') {
         collectAttributeReferencePaths(event.value.attributes, formatPath(event.path), referencePaths);
       }
@@ -1361,7 +1387,7 @@ function parseAeonExpectationSnippet(snippet: string): TitonicValue {
       throw new Error(`Invalid AEON value guard: ${errors.map((error) => `${error.code}: ${error.message}`).join('\n')}`);
     }
   }
-  const document = createTitonicFromAes(compiled.events);
+  const document = createTitonicFromAes(events);
   const keys = Object.keys(document);
   if (keys.length !== 1 || (!isNode && keys[0] !== '__value__')) {
     throw new Error('Expected one AEON value in the guard.');
@@ -1414,10 +1440,10 @@ function collectReferencesInMetadata(value: Value, path: string, paths: Set<stri
   }
 }
 
-function parseAeonAttributeEntrySnippet(snippet: string): AttributeEntry {
+function parseAeonAttributeEntrySnippet(revised: boolean, snippet: string): AttributeEntry {
   const trimmed = snippet.trim();
-  const datatype = inferSnippetDatatype(trimmed);
-  const document = createTitonicFromAeon(`aeon:mode = "strict"\n__value__@{__guard__:${datatype} = ${trimmed}}:string = ""`);
+  const datatype = inferSnippetDatatype(trimmed, revised);
+  const document = createTitonicFromAeon(`${snippetHeader(revised)}\n__value__@{__guard__:${datatype} = ${trimmed}}:string = ""`);
   const entry = getTitonicAttribute(document, ['__value__'], '__guard__');
   if (!entry) {
     throw new Error('Could not parse AEON attribute guard snippet.');
@@ -1479,6 +1505,8 @@ function renderAstValueSnippet(value: AttributeEntry['value']): string {
   switch (value.type) {
     case 'TypedValue':
       return renderAstValueSnippet(value.value);
+    case 'ProseLiteral':
+      return renderProse(value.value);
     case 'StringLiteral':
       return formatString(value.value);
     case 'NumberLiteral':
@@ -1596,8 +1624,9 @@ function stripSourceSpans(value: unknown, normalizeLiteralSpelling = false): unk
     return value.map((entry) => stripSourceSpans(entry, normalizeLiteralSpelling));
   }
   if (value && typeof value === 'object') {
+    const prose = 'type' in value && value.type === 'ProseLiteral';
     return Object.fromEntries(Object.entries(value)
-      .filter(([key]) => key !== 'span' && (!normalizeLiteralSpelling
+      .filter(([key]) => !(prose && key === 'raw') && key !== 'span' && key !== 'datatypeSpan' && key !== 'keySpan' && (!normalizeLiteralSpelling
         || (key !== 'headSpan' && key !== 'raw' && key !== 'rawValue' && key !== 'delimiter')))
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([key, entry]) => [key, stripSourceSpans(entry, normalizeLiteralSpelling)]));
@@ -1609,7 +1638,8 @@ function stableStringify(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function inferSnippetDatatype(snippet: string): string {
+function inferSnippetDatatype(snippet: string, revised: boolean): string {
+  if (revised && snippet.startsWith('>`')) return 'prose';
   if (snippet.startsWith('"') || snippet.startsWith("'") || snippet.startsWith('`')) {
     return 'string';
   }

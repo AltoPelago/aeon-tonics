@@ -1,8 +1,11 @@
 # Revised source minimization
 
 The opt-in `@aeon-tonics/minizer/header-prose` subpath takes the source
-document and four matching TypeScript candidate modules. Keep using the
-existing `minimize(aes)` only for the historical grammar.
+document and four matching TypeScript candidate modules. For native event export,
+`minimize(aes)` writes normalized prose and a structured revised header when
+the events contain prose or intrinsic datatypes. Supply `{ target: 'header-prose' }`
+for ambiguous revised events. Legacy events keep their historical grammar.
+Use the source API below when the original spelling matters.
 
 ~~~js
 import { minimizeHeaderProse } from '@aeon-tonics/minizer/header-prose';

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { hasRevisedHeader } from '../../../export/minizer/dist/header-events.js';
 import { dirname, resolve } from 'node:path';
 import {
   diffAeon,
@@ -542,11 +543,7 @@ async function writeEditLog(
     return undefined;
   }
   const logPath = resolveLogPath(args, target);
-  const diff = diffAeon(beforeText, afterText, {
-    compileOptions: {
-      maxAttributeDepth: 2,
-    },
-  });
+  const diff = diffEdit(beforeText, afterText);
   const planning = summarizeAesDiff(diff, { maxPaths: 8 });
   const timestamp = new Date().toISOString();
   const record: AeonEditLogRecord = {
@@ -614,11 +611,7 @@ async function runUndo(args: ParsedArgs): Promise<number> {
       : `undid ${record.id}\n`);
     return 0;
   }
-  const undoDiff = diffAeon(current, record.beforeText, {
-    compileOptions: {
-      maxAttributeDepth: 2,
-    },
-  });
+  const undoDiff = diffEdit(current, record.beforeText);
   process.stdout.write(args.json
     ? `${JSON.stringify({ ok: true, command: 'undo', id: record.id, file: resolve(file), output: { format: 'aeon', text: record.beforeText } }, null, 2)}\n`
     : renderUndoPreview(file, record, undoDiff));
@@ -635,11 +628,7 @@ async function writeEditLedger(
   if (!args.ledger && !args.ledgerKey) {
     return;
   }
-  const diff = diffAeon(beforeText, afterText, {
-    compileOptions: {
-      maxAttributeDepth: 2,
-    },
-  });
+  const diff = diffEdit(beforeText, afterText);
   const planning = summarizeAesDiff(diff, { maxPaths: 8 });
   await appendLedgerPayload(args, {
     kind: 'aeon.edit.applied',
@@ -666,11 +655,7 @@ async function writeUndoLedger(
   if (!args.ledger && !args.ledgerKey) {
     return;
   }
-  const diff = diffAeon(beforeText, afterText, {
-    compileOptions: {
-      maxAttributeDepth: 2,
-    },
-  });
+  const diff = diffEdit(beforeText, afterText);
   const planning = summarizeAesDiff(diff, { maxPaths: 8 });
   await appendLedgerPayload(args, {
     kind: 'aeon.edit.undone',
@@ -922,17 +907,22 @@ function aeonString(value: string): string {
   return JSON.stringify(value);
 }
 
+function diffEdit(before: string, after: string): AesDiffResult {
+  return diffAeon(before, after, {
+    compileOptions: {
+      maxAttributeDepth: 2,
+      ...(hasRevisedHeader(before) ? { target: 'header-prose' } : {}),
+    },
+  });
+}
+
 function addDiffIfRequested(source: string, result: AeonEditResult, enabled: boolean): AeonEditResult {
   if (!enabled || result.output?.format !== 'aeon' || !result.output.text) {
     return result;
   }
   return {
     ...result,
-    diff: diffAeon(source, result.output.text, {
-      compileOptions: {
-        maxAttributeDepth: 2,
-      },
-    }),
+    diff: diffEdit(source, result.output.text),
   };
 }
 

@@ -34,6 +34,7 @@ import {
   titonicElement,
   titonicEncoding,
   titonicHex,
+  titonicProse,
   titonicRadix,
   titonicSansa,
   titonicSeparator,
@@ -1071,4 +1072,36 @@ test('an unlabelled nested mode member stays in the body', () => {
   const document = createTitonicFromAes(unlabelled, {requireStrictMode: false});
   assert.deepEqual(exportTitonicAes(document).map((event) => formatPath(event.path)),
     ['$.box', '$.box.["aeon:mode"]', '$.box.row']);
+});
+
+test('prose retains its scalar kind through property, list and attribute writes', () => {
+  const doc = createTitonicFromAeon('// revised\n:mode=|strict|\nbody@{note:prose=>` Hi`}:prose=>` Hello`\nitems:list=[:prose=>` One`]');
+  assert.equal((doc.body as TitonicNativeScalar).value, 'Hello');
+  assert.throws(() => { doc.body = 1; }, TypeError);
+  doc.body = '  Edited\r\n    again';
+  setTitonicValue(doc, ['items', 0], '  Two');
+  setTitonicAttribute(doc, ['body'], 'note', '  Updated');
+  doc.extra = titonicProse('  Three');
+  const aes = exportTitonicAes(doc);
+  assert.deepEqual(aes.filter(event => event.value.type === 'ProseLiteral').map(event => event.key), ['body', '0', 'extra']);
+  const replay = createTitonicFromAeon(exportTitonicAeon(createTitonicFromAes(aes)));
+  assert.equal((replay.body as TitonicNativeScalar).value, 'Edited\n  again');
+  assert.equal((getTitonicValue(replay, ['items', 0]) as TitonicNativeScalar).value, 'Two');
+  assert.equal((replay.extra as TitonicNativeScalar).kind, 'prose');
+  const note = getTitonicAttribute(replay, ['body'], 'note')?.value;
+  assert.ok(note?.type === 'ProseLiteral');
+  assert.equal(note.value, 'Updated');
+});
+
+test('legacy custom prose attributes remain strings on mutation', () => {
+  const doc = createTitonicFromAeon('aeon:mode="strict"\nx@{p:prose=>` old`}:string="x"');
+  setTitonicAttribute(doc, ['x'], 'p', '  new');
+  const literal = getTitonicAttribute(doc, ['x'], 'p')?.value;
+  assert.ok(literal?.type === 'StringLiteral');
+  assert.equal(literal.value, '  new');
+});
+
+test('a shebang before a revised header keeps prose semantics', () => {
+  const doc = createTitonicFromAeon('#!/usr/bin/env aeon\n:mode=|strict|\nx:prose=>` Hi`');
+  assert.equal((doc.x as TitonicNativeScalar).value, 'Hi');
 });

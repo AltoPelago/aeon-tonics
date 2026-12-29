@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { compile } from '../../../../../aeon/implementations/typescript/packages/core/dist/index.js';
 import {
   type AeonEditBatchOperation,
+  type AeonEditBatchPlan,
   applyAeonEditBatch,
   appendAeonEditValue,
   deleteAeonEditAttribute,
@@ -559,4 +560,39 @@ test('value guards enforce strict datatype assertions before edits', () => {
   assert.throws(() => applyAeonEditBatch(source, [
     { command: 'set', path: '$.panel', expect: '<panel(:number="before")>', value: '<panel("after")>' },
   ]), /DATATYPE_LITERAL_MISMATCH/);
+});
+
+test('prose edits replay normalized value and attribute guards and export Telex 2', () => {
+  const input = ':mode=|strict|\nbody@{note:prose=>`  Hi`}:prose=>`  Old`';
+  const value = planAeonEditSet(input, '$.body', '>` New`').value as AeonEditBatchPlan;
+  const attr = planAeonEditAttributeSet(input, '$.body', 'note', '>` Changed`').value as AeonEditBatchPlan;
+  const edits = [...value.operations, ...attr.operations];
+  assert.equal(applyAeonEditBatch(input.replace('Old', 'Other'), edits).ok, false);
+  const result = applyAeonEditBatch(input, edits);
+  assert.equal(result.ok, true);
+  const text = result.output!.text!;
+  assert.match(text, /note:prose=>`Changed`/);
+  const updated = setAeonEditValue(text, '$.body', '>` Again`').output!.text!;
+  const events = exportAeonEditAes(updated).output!.events as readonly { key: string; value: { type: string; value: string } }[];
+  const body = events.find(event => event.key === 'body')!;
+  assert.equal(body.value.type, 'ProseLiteral');
+  assert.equal(body.value.value, 'Again');
+  const telex = exportAeonEditTelex(updated, true).output!.text!;
+  assert.match(telex, /^telex.aes=2\n/);
+  assert.match(telex, /kind=ProseLiteral\n(?:datatype=prose\n)?value=Again/);
+  assert.match(exportAeonEditTelex(source).output!.text!, /^telex.aes=1\n/);
+});
+
+test('prose node guards ignore relocated datatype spans but still check content', () => {
+  const input = ':mode=|strict|\nprior:string="X"\n<panel@{note:prose=>` Hi`}>';
+  const plan = planAeonEditSet(input, '$.panel', '<panel("after")>').value as AeonEditBatchPlan;
+  assert.equal(applyAeonEditBatch(input, plan.operations).ok, true);
+  assert.equal(applyAeonEditBatch(input.replace('Hi', 'Other'), plan.operations).ok, false);
+});
+
+test('revised node guards compare referenced prose attributes in document scope', () => {
+  const input = ':mode=|strict|\nfirst:prose=>` One`\nother:prose=>` Two`\n<panel@{owner:prose=~first}>';
+  const plan = planAeonEditSet(input, '$.panel', '<panel("after")>').value as AeonEditBatchPlan;
+  assert.equal(applyAeonEditBatch(input, plan.operations).ok, true);
+  assert.equal(applyAeonEditBatch(input.replace('~first', '~other'), plan.operations).ok, false);
 });

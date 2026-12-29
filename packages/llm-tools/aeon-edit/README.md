@@ -68,6 +68,13 @@ with `contract: "aeon.typescript.assignment-events.v0"`. `export-telex` emits
 complete portable AES; document headers are excluded by default and can be
 included explicitly with `--include-headers`.
 
+For documents beginning with a revised strict header (`:mode=|strict|`),
+value edits and guards use the same grammar as the document. Prose keeps
+its literal kind through native AES and AEON export. Telex export uses v2
+for this grammar and keeps v1 for legacy documents. This support covers
+editing and export. The standalone formatting and mode conversion commands
+retain their existing grammar requirements.
+
 Mutation, `compact`, `convert-mode`, and `prettify` commands print edited AEON to stdout by default. Use `--out <file>` or `--write` to write
 to disk. Successful writes now log by default to `.aeon-edit/log.jsonl` beside the target file.
 Use `--log <file>` to override that location; `.jsonl` logs are line-oriented JSON, while `.aeon`

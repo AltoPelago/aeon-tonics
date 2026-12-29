@@ -79,3 +79,19 @@ From here, you can either:
 - grow this package into a real domain tonic
 - copy the structure into a new package of your own
 - move to Titonic if you want a general live TS document model instead
+
+## Prose
+
+With a revised header such as `:mode=|strict|`, prose bindings and nested
+prose values appear as normalized strings in `snapshot()`. The parsed value
+and native AES retain the `ProseLiteral` kind. Write a string to an existing
+prose binding with `set()` or supply `{ datatype: 'prose' }` for a new one.
+AEON export escapes the normalized text and can change the original indentation.
+
+For headerless prose, pass `{ target: 'header-prose' }` to
+`createStarterTonicFromAeon` or import the compiler's native prose events.
+Headerless source uses the legacy trimtick grammar by default.
+
+Legacy trimticks and revised prose share a source marker. Adding prose
+while a trimtick remains in the document throws before the write. Convert
+the trimtick to an ordinary string first if both texts are needed.

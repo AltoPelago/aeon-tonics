@@ -1039,3 +1039,19 @@ test('CLI gets, sets, and deletes nested node-head attribute annotations', async
   ]);
   assert.doesNotMatch(deleted.stdout, /source:string/);
 });
+
+test('CLI diffs and undoes a prose write using the revised grammar', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aeon-edit-'));
+  const file = join(dir, 'doc.aeon');
+  const input = ':mode=|strict|\nbody:prose=>` Original`';
+  await writeFile(file, input, 'utf8');
+  const result = await execFileAsync(process.execPath, [
+    cliPath, 'set', file, '$.body', '>` Changed`', '--diff', '--json', '--write',
+  ]);
+  const { diff } = JSON.parse(result.stdout);
+  assert.equal(diff.summary.changed, 1);
+  assert.deepEqual(diff.diagnostics, []);
+  assert.match(await readFile(file, 'utf8'), /body:prose=>`Changed`/);
+  await execFileAsync(process.execPath, [cliPath, 'undo', file, '--log', join(dir, '.aeon-edit', 'log.jsonl'), '--write']);
+  assert.equal(await readFile(file, 'utf8'), input);
+});
