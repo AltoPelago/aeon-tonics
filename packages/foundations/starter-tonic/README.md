@@ -91,3 +91,7 @@ AEON export escapes the normalized text and can change the original indentation.
 For headerless prose, pass `{ target: 'header-prose' }` to
 `createStarterTonicFromAeon` or import the compiler's native prose events.
 Headerless source uses the legacy trimtick grammar by default.
+
+Legacy trimticks and revised prose share a source marker. Adding prose
+while a trimtick remains in the document throws before the write. Convert
+the trimtick to an ordinary string first if both texts are needed.

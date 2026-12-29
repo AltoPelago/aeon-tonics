@@ -356,3 +356,17 @@ test('setParsed detects prose inside headerless lists and annotations', () => {
   assert.equal(copy.get('y')?.annotations?.get('note')?.value.type, 'ProseLiteral');
   assert.equal(createStarterTonicFromAeon('x=>` Hi`', { target }).snapshot().x, 'Hi');
 });
+
+test('rejects mixing trimticks and prose before changing headerless bindings', () => {
+  for (const input of ['x=>` old`', 'x=[>` old`]', 'x@{note=>` old`}=1']) {
+    const doc = createStarterTonicFromAeon(input);
+    const before = exportStarterTonicAes(doc);
+    assert.throws(() => doc.set('y', 'new', { datatype: 'prose' }), /trimticks/);
+    assert.deepEqual(exportStarterTonicAes(doc), before);
+  }
+  const doc = createStarterTonicFromAeon('x=>` old`');
+  doc.set('x', doc.snapshot().x);
+  doc.set('y', 'new', { datatype: 'prose' });
+  const replay = createStarterTonicFromAeon(doc.exportAeon().text, { target: 'header-prose' });
+  assert.deepEqual(replay.snapshot(), { x: ' old', y: 'new' });
+});

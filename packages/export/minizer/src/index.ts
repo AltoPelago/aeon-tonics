@@ -31,10 +31,7 @@ export function minimize(
   options: MinimizeOptions = {},
 ): MinimizeResult {
   const { header, body, structuredHeader } = documentBindings(aes);
-  const revised = options.target === 'header-prose' || (options.target === undefined && hasRevisedEvents(aes));
-  if (options.target === 'legacy' && hasRevisedEvents(aes)) {
-    throw new TypeError('Cannot render revised events in the legacy grammar.');
-  }
+  const revised = hasRevisedEvents(aes, options.target);
   const headerKey = revised ? ':aeon' : 'aeon:header';
   const headerLines = header.length > 0 && (revised || structuredHeader)
     ? [`${headerKey}={${header.map((binding) => renderMinimizedBinding(binding)).join(',')}}`]

@@ -199,3 +199,20 @@ test('native prose escapes decoded text and keeps the revised header on replay',
   assert.ok(literal?.type === 'ProseLiteral');
   assert.equal(literal.value, 'a`b\\c\n  🌐');
 });
+
+test('grammar detection visits shared annotation values once per identity', async () => {
+  const { hasRevisedEvents } = await import('./header-events.js');
+  const [event] = compile('x@{note:list=[0]}:number=1').events;
+  const note = event?.annotations?.get('note');
+  assert.ok(event && note?.value.type === 'ListNode');
+  const leaf = note.value.elements[0];
+  assert.ok(leaf?.type === 'NumberLiteral');
+  for (const depth of [8, 16]) {
+    let reads = 0;
+    let tree: typeof event.value = { ...leaf, get type() { reads++; return 'NumberLiteral' as const; } };
+    for (let i = 0; i < depth; i++) tree = { ...note.value, elements: [tree, tree] };
+    const annotations: typeof event.annotations = new Map([["note", { ...note, value: tree }]]);
+    assert.equal(hasRevisedEvents([{ ...event, annotations }]), false);
+    assert.equal(reads, 1);
+  }
+});
