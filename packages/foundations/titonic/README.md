@@ -301,3 +301,12 @@ Reference design note:
 A named element uses its tag as the owning property key. To export a renamed
 element, place it under the new matching key. A named clone uses its own key as
 its tag when it detaches on mutation.
+
+## Prose
+
+Use a revised strict header (`:mode=|strict|`) to read prose from source.
+Native AES from the same grammar also works with `createTitonicFromAes`.
+A prose scalar exposes normalized text in `.value` and its escaped AEON
+spelling in `.raw`. Assign a string to edit an existing prose scalar, or
+use `titonicProse(text)` to create one. AES export retains `ProseLiteral`.
+AEON export writes normalized text and a structured revised header.

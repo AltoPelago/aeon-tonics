@@ -188,3 +188,14 @@ test('minimize preserves symbolic literal spelling from the current parser', () 
   });
   assert.deepEqual(projected(again.events), projected(compiled.events));
 });
+
+test('native prose escapes decoded text and keeps the revised header on replay', () => {
+  const input = ':version=^1.0\n:mode=|strict|\nx:prose=>`  a\\`b\\\\c\r\n    🌐`';
+  const { events, errors } = compile(input, { target: 'header-prose' });
+  assert.deepEqual(errors, []);
+  const replay = compile(minimize(events).text, { target: 'header-prose' });
+  assert.deepEqual(replay.errors, []);
+  const literal = replay.events.at(-1)?.value;
+  assert.ok(literal?.type === 'ProseLiteral');
+  assert.equal(literal.value, 'a`b\\c\n  🌐');
+});

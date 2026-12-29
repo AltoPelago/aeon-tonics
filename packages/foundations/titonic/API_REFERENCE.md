@@ -48,6 +48,7 @@ Core public types:
 Use these when a value should remain an AEON-native scalar instead of becoming a plain string:
 
 - `titonicSwitch(...)`
+- `titonicProse(text)` for normalized prose in revised documents
 - `titonicHex(...)`
 - `titonicRadix(...)`
 - `titonicEncoding(...)`

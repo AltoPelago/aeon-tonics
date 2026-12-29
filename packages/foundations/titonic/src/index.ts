@@ -4,6 +4,7 @@ import {
   type AttributeEntry,
 } from '../../../../../aeon/implementations/typescript/packages/aes/dist/index.js';
 import { compile } from '../../../../../aeon/implementations/typescript/packages/core/dist/index.js';
+import { normalizeProse, isValidProse } from '../../../../../aeon/implementations/typescript/packages/parser/dist/index.js';
 import type {
   Attribute,
   Binding,
@@ -19,8 +20,8 @@ import {
   type SansaResolveDiagnostic,
   type SansaSelector,
 } from '@altopelago/sansa';
-import { minimize } from '../../../export/minizer/dist/index.js';
-import { topLevelHeaderField, topLevelMemberKey } from '../../../export/minizer/dist/header-events.js';
+import { minimize, renderProse } from '../../../export/minizer/dist/index.js';
+import { hasRevisedHeader, isRevisedMode, topLevelHeaderField, topLevelMemberKey } from '../../../export/minizer/dist/header-events.js';
 
 export interface TitonicCreateOptions {
   readonly requireStrictMode?: boolean;
@@ -32,6 +33,7 @@ export interface TitonicExportAeonOptions {
 }
 
 export type TitonicNativeScalarKind =
+  | 'prose'
   | 'toggle'
   | 'hex'
   | 'radix'
@@ -224,6 +226,7 @@ interface TitonicController {
   readonly root: ObjectNode;
   readonly headerEvents: readonly HeaderEvent[];
   readonly strictMode: boolean;
+  readonly revised: boolean;
   proxyFor(node: TitonicNode): TitonicValue;
   exportAes(): readonly AssignmentEvent[];
   resolveNode(path: readonly ReferencePathSegment[]): TitonicNode;
@@ -271,6 +274,10 @@ const DATE_DATATYPES = new Set(['date']);
 const DATETIME_DATATYPES = new Set(['datetime']);
 const WTC_DATATYPES = new Set(['wtc']);
 const TIME_DATATYPES = new Set(['time']);
+
+export function titonicProse(text: string): TitonicNativeScalar {
+  return createNativeScalar('prose', text);
+}
 
 export function titonicToggle(value: 'yes' | 'no' | 'on' | 'off'): TitonicNativeScalar {
   return createNativeScalar('toggle', value);
@@ -340,8 +347,15 @@ export function isTitonicElement(value: unknown): value is TitonicElement {
 }
 
 function createNativeScalar(kind: TitonicNativeScalarKind, input: string): TitonicNativeScalar {
-  const raw = normalizeNativeRaw(kind, input);
-  const value = nativeValueFromRaw(kind, raw);
+  let raw: string;
+  let value: string;
+  if (kind === 'prose') {
+    value = normalizeProse(input);
+    raw = renderProse(value);
+  } else {
+    raw = normalizeNativeRaw(kind, input);
+    value = nativeValueFromRaw(kind, raw);
+  }
   return Object.freeze({
     __titonicNativeScalar: true,
     kind,
@@ -364,7 +378,7 @@ function isTitonicNativeScalar(value: unknown): value is TitonicNativeScalar {
   );
 }
 
-function normalizeNativeRaw(kind: TitonicNativeScalarKind, input: string): string {
+function normalizeNativeRaw(kind: Exclude<TitonicNativeScalarKind, 'prose'>, input: string): string {
   switch (kind) {
     case 'toggle': {
       const normalized = input.toLowerCase();
@@ -396,7 +410,7 @@ function normalizeNativeRaw(kind: TitonicNativeScalarKind, input: string): strin
   }
 }
 
-function nativeValueFromRaw(kind: TitonicNativeScalarKind, raw: string): string {
+function nativeValueFromRaw(kind: Exclude<TitonicNativeScalarKind, 'prose'>, raw: string): string {
   switch (kind) {
     case 'hex':
     case 'radix':
@@ -422,8 +436,10 @@ export function createTitonicFromAeon(
   input: string,
   options: TitonicCreateOptions = {},
 ): TitonicObject {
+  const revised = hasRevisedHeader(input);
   const compileResult = compile(input, {
     datatypePolicy: 'allow_custom',
+    ...(revised ? { target: 'header-prose' } : {}),
     ...(options.maxAttributeDepth === undefined ? {} : { maxAttributeDepth: options.maxAttributeDepth }),
   });
 
@@ -436,7 +452,7 @@ export function createTitonicFromAeon(
   }
 
   const modeField = compileResult.header?.fields.get('mode');
-  const strictMode = modeField?.type === 'StringLiteral' && modeField.value === 'strict';
+  const strictMode = modeField?.type === (revised ? 'SymbolicLiteral' : 'StringLiteral') && modeField.value === 'strict';
   if ((options.requireStrictMode ?? true) && !strictMode) {
     throw new Error('Titonic currently requires an AEON document with aeon:mode = "strict".');
   }
@@ -456,7 +472,7 @@ export function createTitonicFromAes(
   const strictMode = headerEvents.some(
     (event) =>
       topLevelHeaderField(event, inferLegacyHeader) === 'mode' &&
-      event.value.type === 'StringLiteral' &&
+      (event.value.type === 'StringLiteral' || (event.value.type === 'SymbolicLiteral' && isRevisedMode(event))) &&
       event.value.value === 'strict',
   );
 
@@ -483,6 +499,10 @@ export function createTitonicFromAes(
 
 export function isTitonic(value: unknown): value is TitonicObject {
   return !!value && typeof value === 'object' && controllerByProxy.has(value as object);
+}
+
+export function usesProseGrammar(value: TitonicObject): boolean {
+  return getController(value).revised;
 }
 
 export function exportTitonicAes(value: TitonicObject): readonly AssignmentEvent[] {
@@ -1432,6 +1452,7 @@ function createController(
     root,
     headerEvents,
     strictMode,
+    revised: headerEvents.some(event => topLevelHeaderField(event) === 'mode' && isRevisedMode(event)),
     proxyFor(node: TitonicNode): TitonicValue {
       if (node.kind === 'scalar') {
         return node.value;
@@ -1850,6 +1871,9 @@ function nodeFromValue(
         value.attributes.length > 0 ? value.attributes : attributes,
         value.structuralId ?? structuralId,
       );
+    case 'ProseLiteral':
+      if (!isValidProse(value.value)) throw new TypeError('Expected a normalized prose value.');
+      return createScalarNode('prose', titonicProse(value.value), metadata);
     case 'StringLiteral':
       return createScalarNode('string', value.value, metadata);
     case 'NumberLiteral':
@@ -2078,7 +2102,7 @@ function replaceNodeFromJsValue(
     assignThroughPointerAlias(controller, existing, value);
     return existing;
   }
-  validateJsValueAgainstNode(existing, value);
+  value = checkedReplacement(existing, value);
   if (existing.kind === 'tuple') {
     const created = createTupleNodeFromJsValue(value as readonly unknown[], options.strictMode);
     return preserveDeclaredDatatype(existing, created);
@@ -2118,7 +2142,7 @@ function replaceListItemNode(existing: TitonicNode, value: unknown, controller: 
     assignThroughPointerAlias(controller, existing, value);
     return existing;
   }
-  validateJsValueAgainstNode(existing, value);
+  value = checkedReplacement(existing, value);
   const created = createListItemNode(value, controller.strictMode);
   return preserveDeclaredDatatype(existing, created);
 }
@@ -2140,6 +2164,14 @@ function stripDeclaredDatatype(node: TitonicNode): TitonicNode {
   const clone = { ...node } as TitonicNode & { declaredDatatype?: string };
   delete clone.declaredDatatype;
   return clone;
+}
+
+function checkedReplacement(node: TitonicNode, value: unknown): unknown {
+  if (node.kind === 'scalar' && node.scalarType === 'prose' && typeof value === 'string') {
+    value = titonicProse(value);
+  }
+  validateJsValueAgainstNode(node, value);
+  return value;
 }
 
 function validateJsValueAgainstNode(node: TitonicNode, value: unknown): void {
@@ -2213,6 +2245,7 @@ function validateScalarAssignment(node: ScalarNode, value: unknown): void {
         throw new TypeError('Titonic null fields only accept null.');
       }
       return;
+    case 'prose':
     case 'toggle':
     case 'hex':
     case 'radix':
@@ -2383,6 +2416,10 @@ function nodeToAstHeadedValue(node: TitonicNode): Value {
 
 function scalarNodeToValue(node: ScalarNode): Value {
   switch (node.scalarType) {
+    case 'prose': {
+      const { value } = requireNativeScalar(node, 'prose');
+      return { type: 'ProseLiteral', value, raw: value, span: zeroSpan() };
+    }
     case 'string':
       return {
         type: 'StringLiteral',
@@ -2543,6 +2580,13 @@ function preserveAttributeEntryMetadata(
   nextDatatype: string | undefined,
 ): TitonicNode {
   const datatype = nextDatatype ?? existing?.datatype ?? node.declaredDatatype;
+  if (datatype === 'prose' || (nextDatatype === undefined && existing?.value.type === 'ProseLiteral')) {
+    if (node.kind !== 'scalar') throw new TypeError('Expected a prose attribute.');
+    if (typeof node.value === 'string') node = createScalarNode('prose', titonicProse(node.value), {});
+    else if (node.scalarType !== 'prose') throw new TypeError('Expected a prose attribute.');
+  } else if (node.kind === 'scalar' && node.scalarType === 'prose' && datatype !== undefined) {
+    throw new TypeError('Cannot assign prose to a non-prose attribute.');
+  }
   const annotations = existing?.annotations ?? node.annotations;
   return {
     ...node,

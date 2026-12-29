@@ -2,8 +2,9 @@ import { buildAnnotations, isHeaderPath, type AssignmentEvent, type AttributeEnt
 import { formatDatatypeAnnotation } from '../../../../../aeon/implementations/typescript/packages/aes/dist/datatype.js';
 import { formatReferenceTargetPath } from '../../../../../aeon/implementations/typescript/packages/aes/dist/reference-target.js';
 import { compile } from '../../../../../aeon/implementations/typescript/packages/core/dist/index.js';
-import type { Value } from '../../../../../aeon/implementations/typescript/packages/parser/dist/index.js';
+import { normalizeProse, type Value } from '../../../../../aeon/implementations/typescript/packages/parser/dist/index.js';
 import { minimize, type MinimizeOptions, type MinimizeResult } from '../../../export/minizer/dist/index.js';
+import { hasRevisedHeader } from '../../../export/minizer/dist/header-events.js';
 
 export interface StarterTonicBinding {
   readonly key: string;
@@ -51,6 +52,7 @@ const initialSpan = { start, end: start } as const;
 
 export class StarterTonicDocument {
   readonly #headerEvents: readonly AssignmentEvent[];
+  readonly #revised: boolean;
   readonly #bindings: Map<string, BindingEvents>;
 
   constructor(
@@ -58,6 +60,7 @@ export class StarterTonicDocument {
     bindingEvents: readonly AssignmentEvent[] = [],
   ) {
     this.#headerEvents = [...headerEvents];
+    this.#revised = bindingEvents.some(event => event.value.type === 'ProseLiteral');
     this.#bindings = groupBindings(bindingEvents.map((event) => withPlane(event, 'body')));
   }
 
@@ -88,6 +91,20 @@ export class StarterTonicDocument {
   }
 
   set(key: string, value: unknown, options: StarterSetOptions = {}): void {
+    const previous = this.#bindings.get(key)?.head;
+    if (options.datatype === 'prose' || (options.datatype === undefined && previous?.value.type === 'ProseLiteral')) {
+      if (typeof value !== 'string') throw new TypeError('Starter prose fields require strings.');
+      const datatype = options.datatype ?? previous?.datatype;
+      const structuralId = options.structuralId ?? previous?.structuralId;
+      const annotations = options.annotations ?? previous?.annotations;
+      this.setParsed(key, { type: 'ProseLiteral', raw: value, value: normalizeProse(value), span: initialSpan },
+        {
+          ...(datatype ? { datatype } : {}),
+          ...(structuralId ? { structuralId } : {}),
+          ...(annotations ? { annotations } : {}),
+        });
+      return;
+    }
     this.setParsed(key, valueFromJs(value), options);
   }
 
@@ -104,7 +121,15 @@ export class StarterTonicDocument {
       ...(options.annotations !== undefined ? { annotations: options.annotations } : {}),
     });
     const source = minimize([...this.#headerEvents, ...next.values()]).text;
-    const result = compile(source, { datatypePolicy: 'allow_custom' });
+    const revised = source.startsWith(':') || (this.#headerEvents.length === 0 &&
+      (this.#revised || value.type === 'ProseLiteral'));
+    if (value.type === 'ProseLiteral' && !revised) {
+      throw new TypeError('Prose requires a revised header or a headerless document.');
+    }
+    const result = compile(source, {
+      datatypePolicy: 'allow_custom',
+      ...(revised ? { target: 'header-prose' } : {}),
+    });
     if (result.errors.length > 0) {
       throw new Error(
         `Starter tonic could not compile binding ${JSON.stringify(key)}.\n${describeErrors(result.errors)}`,
@@ -134,6 +159,7 @@ export class StarterTonicDocument {
 export function createStarterTonicFromAeon(input: string): StarterTonicDocument {
   const compileResult = compile(input, {
     datatypePolicy: 'allow_custom',
+    ...(hasRevisedHeader(input) ? { target: 'header-prose' } : {}),
   });
 
   if (compileResult.errors.length > 0) {
@@ -233,6 +259,7 @@ function materializeValue(value: Value): StarterSnapshotValue {
   switch (value.type) {
     case 'TypedValue':
       return materializeValue(value.value);
+    case 'ProseLiteral':
     case 'StringLiteral':
       return value.value;
     case 'NumberLiteral':

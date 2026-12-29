@@ -1,6 +1,18 @@
 import { isHeaderPath, type AssignmentEvent } from '../../../../../aeon/implementations/typescript/packages/aes/dist/index.js';
 import { tokenize, TokenType } from '../../../../../aeon/implementations/typescript/packages/lexer/dist/index.js';
 
+// A leading header colon selects the revised grammar. A backtick marker
+// alone is ambiguous with a legacy trimtick, so never select by body text.
+export function hasRevisedHeader(source: string): boolean {
+  const start = source.trimStart();
+  if (!start.startsWith('/')) return start.startsWith(':');
+  return tokenize(source, { target: 'header-prose' }).tokens[0]?.type === TokenType.Colon;
+}
+
+export function isRevisedMode(event: AssignmentEvent): boolean {
+  return event.datatype === 'symbol' && event.value.type === 'SymbolicLiteral';
+}
+
 export interface TopLevelBinding {
   readonly event: AssignmentEvent;
   readonly key: string;
