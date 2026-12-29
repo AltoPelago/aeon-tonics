@@ -241,3 +241,18 @@ test('validates common calendar fields without pretending to know observational 
     profileStatus: 'admitted', authorityAssessment: 'unresolved',
   });
 });
+
+for (const [utc, local, assessment, count, reason] of [
+  ['2026-12-31T23:59:60Z', '2027-01-01T10:59:60+11:00', 'contradicted', 'zero', 'authority has no leap at this instant'],
+  ['2027-01-01T00:00:60Z', '2026-12-31T19:00:60-05:00', 'unresolved', 'unresolved', 'claim is outside authority coverage'],
+] as const) {
+  test(`resolves ${local} as ${assessment} using UTC coverage`, () => {
+    for (const claim of [utc, local]) {
+      const result = resolveTemporalClaim(claim, { profile: 'aeon.test.temporal.leap-aware.v1', authorities });
+      assert.equal(result.authorityAssessment, assessment);
+      assert.equal(result.mappingCardinality, count);
+      assert.equal(result.reason, reason);
+      assert.deepEqual(result.candidates, []);
+    }
+  });
+}
