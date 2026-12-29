@@ -375,16 +375,17 @@ function resolveLeapClaim(
   const boundary = leapBoundaryEpochSecond(parsed);
   if (boundary === null) return unresolved(claim, options.profile, contextKind, 'reduced leap claim cannot map to one candidate');
   const confirmed = leapAuthority.positiveTransitionEpochSeconds.has(boundary.toString());
+  const afterCoverage = !confirmed && isAfterCoverage(boundary, leapAuthority.coverageThrough);
   return {
     claim,
     profile: options.profile,
     profileStatus: 'admitted',
-    authorityAssessment: confirmed ? 'confirmed' : isAfterCoverage(parsed, leapAuthority.coverageThrough) ? 'unresolved' : 'contradicted',
-    mappingCardinality: confirmed ? 'one' : isAfterCoverage(parsed, leapAuthority.coverageThrough) ? 'unresolved' : 'zero',
+    authorityAssessment: confirmed ? 'confirmed' : afterCoverage ? 'unresolved' : 'contradicted',
+    mappingCardinality: confirmed ? 'one' : afterCoverage ? 'unresolved' : 'zero',
     candidates: confirmed ? [{ coordinate: 'utcLeap', epochSecond: boundary.toString(), fraction: parsed.fraction, offset: parsed.anchor }] : [],
     authorities: [leapAuthority.ref],
     ...(contextKind === undefined ? {} : { contextKind }),
-    ...(!confirmed ? { reason: isAfterCoverage(parsed, leapAuthority.coverageThrough) ? 'claim is outside authority coverage' : 'authority has no leap at this instant' } : {}),
+    ...(!confirmed ? { reason: afterCoverage ? 'claim is outside authority coverage' : 'authority has no leap at this instant' } : {}),
   };
 }
 
@@ -556,8 +557,14 @@ function two(value: number): string {
   return String(value).padStart(2, '0');
 }
 
-function isAfterCoverage(parsed: ParsedClaim, coverageThrough: string): boolean {
-  return formatDate(parsed) > coverageThrough;
+function isAfterCoverage(boundary: bigint, coverageThrough: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(coverageThrough)) return true;
+  const year = Number(coverageThrough.slice(0, 4));
+  const month = Number(coverageThrough.slice(5, 7));
+  const day = Number(coverageThrough.slice(8));
+  if (!validDate(year, month, day)) return true;
+  // A leap at the end of the final covered UTC day maps to the next midnight.
+  return boundary > gregorianEpochSecond(year, month, day, 0, 0, 0) + 86_400n;
 }
 
 function isGeographicContext(context: string): boolean {
